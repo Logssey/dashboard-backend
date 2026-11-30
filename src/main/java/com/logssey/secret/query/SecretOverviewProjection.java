@@ -34,12 +34,25 @@ public class SecretOverviewProjection {
 
   @Transactional(readOnly=true)
   public Result read(String login, String environment) {
+    return read(login, environment, "ALL");
+  }
+
+  /**
+   * Reports are operational evidence, so they must not count test or unclassified sources.
+   * The regular overview deliberately continues to show every allowed origin.
+   */
+  @Transactional(readOnly=true)
+  public Result readProduction(String login, String environment) {
+    return read(login, environment, "PRODUCTION");
+  }
+
+  private Result read(String login, String environment, String origin) {
     var actor=access.requirePrincipal(login);
     boolean restricted=!access.hasGlobalRole(actor,SecretRole.SECURITY);
     if(!access.hasAnyRole(actor,Set.of(SecretRole.SECURITY,SecretRole.REMEDIATOR)))
       return new Result("NOT_AUTHORIZED",true,List.of(),null);
     var rows=locations.visible(actor.userId(),null,
-        new SecretInventoryFilters("ALL","ALL","ALL","ALL","ALL","ALL","ALL","ALL","ALL"));
+        new SecretInventoryFilters(origin,"ALL","ALL","ALL","ALL","ALL","ALL","ALL","ALL"));
     var selected=rows.stream().filter(r -> "ALL".equals(environment)||environment.equals(r.environment())).toList();
     var riskRows=new HashMap<Long,Map<String,Object>>();
     var ids=rows.stream().map(SecretLocationRepository.Row::occurrenceId).distinct().toList();

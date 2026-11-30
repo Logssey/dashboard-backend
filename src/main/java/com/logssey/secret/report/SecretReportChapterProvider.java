@@ -1,0 +1,89 @@
+package com.logssey.secret.report;
+
+import com.logssey.common.error.ApiException;
+import com.logssey.common.error.ErrorCode;
+import com.logssey.report.ReportChapter;
+import com.logssey.report.ReportChapterProvider;
+import com.logssey.report.ReportFinding;
+import com.logssey.report.ReportPart;
+import com.logssey.secret.access.SecretAccessService;
+import com.logssey.secret.query.SecretOverviewProjection;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.stereotype.Component;
+
+/** 전체 SECURITY만 조회할 수 있고 운영(PRODUCTION) 출처만 집계하는 시크릿 리포트. 실제 시크릿·이름·위치·내부 ID는 싣지 않는다. */
+@Component
+public class SecretReportChapterProvider implements ReportChapterProvider {
+    private static final Set<String> SEVERITIES = Set.of("CRITICAL", "HIGH", "MEDIUM", "LOW");
+    private static final String ACTION = "노출 의심 시크릿 검토 및 교체";
+    private final SecretAccessService access;
+    private final SecretOverviewProjection overview;
+
+    public SecretReportChapterProvider(SecretAccessService access, SecretOverviewProjection overview) {
+        this.access = access;
+        this.overview = overview;
+    }
+
+    @Override public ReportPart part() { return ReportPart.SECRET; }
+
+    @Override
+    public ReportChapter chapter(OffsetDateTime from, OffsetDateTime to, String loginId) {
+        access.requireGlobalRead(access.requirePrincipal(loginId));
+        var result = overview.readProduction(loginId, "ALL");
+        // 빈 결과는 성공적인 전체 검사 0건을 증명하지 않는다.
+        if (!"AVAILABLE".equals(result.status()) || result.restrictedCoverage() || result.lastObservedAt() == null) {
+            throw new ApiException(ErrorCode.EVIDENCE_REQUIRED);
+        }
+        // 케이스 생성 시각은 최초 탐지 시각과 다를 수 있으므로 발견일에 넣지 않는다.
+        // 단 같은 위험도의 항목끼리는 생성 시각이 빠른 순서를 기본 정렬로 보존한다.
+        var open = result.cases().stream().filter(SecretOverviewProjection.Case::needsAction)
+                .filter(c -> !"NOT_APPLICABLE".equals(c.assessmentStatus()))
+                .sorted(Comparator.comparing(SecretOverviewProjection.Case::openedAt,
+                        Comparator.nullsLast(Comparator.naturalOrder())).thenComparingLong(SecretOverviewProjection.Case::id))
+                .toList();
+        Map<String, Long> counts = new LinkedHashMap<>();
+        List.of("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNASSESSED").forEach(s -> counts.put(s, 0L));
+        List<ReportFinding> findings = new ArrayList<>();
+        long inPeriod = 0;
+        for (var item : open) {
+            String severity = "ASSESSED".equals(item.assessmentStatus()) && item.severity() != null && SEVERITIES.contains(item.severity())
+                    ? item.severity() : "UNASSESSED";
+            counts.merge(severity, 1L, Long::sum);
+            if (item.openedAt() != null && !item.openedAt().isBefore(from.toInstant()) && item.openedAt().isBefore(to.toInstant())) inPeriod++;
+            int index = findings.size() + 1;
+            findings.add(new ReportFinding("SECRET-F" + index, "시크릿 노출 의심 항목 " + index, severity,
+                    "조치 검토 필요", null, null,
+                    "UNASSESSED".equals(severity) ? "시크릿 케이스가 확인됐으나 위험도는 미평가입니다."
+                            : "시크릿 케이스의 현재 위험도 판정 결과입니다.",
+                    null, null, false, null, ACTION, "/secrets"));
+        }
+        long unassessed = counts.get("UNASSESSED");
+        var actions = findings.isEmpty() ? List.<ReportChapter.Remediation>of()
+                : List.of(new ReportChapter.Remediation(ACTION,
+                    "사용 여부와 영향 범위를 확인하고 필요한 경우 자격 증명을 교체·폐기한 뒤 재검증하세요.",
+                    "현재 조치 검토 대상 " + findings.size() + "건", "/secrets"));
+        return new ReportChapter(ReportPart.SECRET, result.lastObservedAt().atOffset(ZoneOffset.UTC),
+                "조회된 시크릿 케이스 중 조치 검토 " + findings.size() + "건 · 미평가 " + unassessed + "건",
+                "현재 조회된 시크릿 케이스 중 열린 조치 대상",
+                new ReportChapter.Metric("조치 검토 대상", findings.size()),
+                List.of(new ReportChapter.Item("조회 범위", "전체 SECURITY 권한에 보이는 운영(PRODUCTION) 시크릿 케이스"),
+                        new ReportChapter.Item("마지막 관측", result.lastObservedAt().toString()),
+                        new ReportChapter.Item("현재 열린 케이스 중 기간 내 생성", inPeriod + "건"),
+                        new ReportChapter.Item("주의", "관측 시각은 전체 검사의 성공·완료를 보장하지 않습니다.")),
+                counts, findings, actions, List.of(new ReportChapter.Link("시크릿 화면", "/secrets")),
+                List.of("현재 열린 케이스 중 조치가 필요한 항목을 셉니다. 위험도 미평가는 안전함을 뜻하지 않습니다.",
+                        "케이스 미평가 0건이어도 각 케이스의 모든 발견 위치가 평가됐다는 뜻은 아닙니다.",
+                        "적용 대상 아님으로 판정된 케이스와 위험 수용 또는 종료된 케이스는 제외합니다.",
+                        "시크릿 값·이름·경로·계정 및 내부 식별자는 싣지 않습니다.",
+                        "동일 위험도는 케이스 생성이 오래된 순서입니다. 생성 시각은 최초 발견일과 다를 수 있어 발견일이나 기한으로 쓰지 않습니다.",
+                        "기간 내 신규는 현재 열린 케이스 중 기간 내 생성된 수이며, 해결 건수는 제공하지 않습니다."),
+                null, null, "0건이어도 전체 검사 완료 또는 안전을 보장하지 않습니다. 최신 검사 범위를 시크릿 화면에서 확인하세요.");
+    }
+}

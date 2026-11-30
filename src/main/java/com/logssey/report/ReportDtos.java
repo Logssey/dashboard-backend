@@ -25,9 +25,9 @@ public final class ReportDtos {
     public record Created(List<Long> reportIds) {
     }
 
-    /** connected 가 false 면 데이터 연결 전 리포트라 critical 은 의미가 없다 */
+    /** critical 이 null 이면 미제공이다. 연결되지 않은 리포트도 null 로 표시한다. */
     public record ListItem(long reportId, ReportPart part, String name, LocalDate periodFrom, LocalDate periodTo,
-                           long critical, long overdue, boolean connected, OffsetDateTime createdAt, String createdBy) {
+                           Long critical, long overdue, boolean connected, OffsetDateTime createdAt, String createdBy) {
     }
 
     /** findingAdvice: 취약점별로 이미 만든 AI 대응 방법 (finding ID → 대응 방법) */
