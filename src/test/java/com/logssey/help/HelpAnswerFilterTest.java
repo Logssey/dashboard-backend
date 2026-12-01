@@ -95,6 +95,40 @@ class HelpAnswerFilterTest {
         assertThat(HelpAnswerFilter.withoutRepeatedParagraphs(answer)).isEqualTo(answer);
     }
 
+    /** Design doc 18.14: the live answers explained a step and then quoted the guide for the same step. */
+    @Test
+    void dropsASentenceThatRestatesThePreviousOneInTheSameParagraph() {
+        String step2 = "2. \"탐지 결과\"에서 Namespace, 검토 상태(\"미확인\"/\"확인함\"), 규칙으로 거릅니다. "
+                + "\"탐지 결과\"는 Namespace, 검토 상태(\"미확인\"/\"확인함\"), 규칙으로 거를 수 있습니다. "
+                + "컨테이너 이름이 보이면 Namespace 필터와 함께 찾아보세요.";
+        String step4 = "4. 찾은 Finding은 눌러서 \"조사 정보\"에 \"검토 상태\", \"조치 상태\", \"판정\", \"메모\"를 적고 \"조사 내용 저장\"을 누릅니다. "
+                + "Finding을 누르고 \"조사 정보\"에서 \"검토 상태\", \"조치 상태\", \"판정\", \"메모\"를 입력한 뒤 \"조사 내용 저장\"을 누릅니다.";
+        String answer = "런타임 보안 화면에서 확인할 수 있습니다.\n\n" + step2 + "\n\n" + step4;
+
+        String kept = HelpAnswerFilter.withoutRepeatedParagraphs(answer);
+        assertThat(kept).isEqualTo("런타임 보안 화면에서 확인할 수 있습니다.\n\n"
+                + "2. \"탐지 결과\"에서 Namespace, 검토 상태(\"미확인\"/\"확인함\"), 규칙으로 거릅니다. "
+                + "컨테이너 이름이 보이면 Namespace 필터와 함께 찾아보세요.\n\n"
+                + "4. 찾은 Finding은 눌러서 \"조사 정보\"에 \"검토 상태\", \"조치 상태\", \"판정\", \"메모\"를 적고 \"조사 내용 저장\"을 누릅니다.");
+    }
+
+    @Test
+    void keepsDifferentSentencesLineBreaksAndNumbers() {
+        String lines = "1. 사이드바 \"인프라 보안\" > \"런타임 보안\"을 엽니다. 실행 중인 워크로드의 이벤트를 탐지하는 화면입니다.\n"
+                + "2. \"Sensor 상태\" 표에서 센서가 연결돼 있는지 봅니다. 센서가 없으면 Logssey로는 확인할 수 없습니다.\n"
+                + "3. 버전 2.17.1로 올린 뒤 새 스캔을 요청합니다.";
+        assertThat(HelpAnswerFilter.withoutRepeatedSentences(lines)).isEqualTo(lines);
+        assertThat(HelpAnswerFilter.withoutRepeatedParagraphs(lines)).isEqualTo(lines);
+        // Short sentences that share words are not repeats.
+        String short_ = "키를 교체합니다. 키를 삭제합니다.";
+        assertThat(HelpAnswerFilter.withoutRepeatedSentences(short_)).isEqualTo(short_);
+    }
+
+    @Test
+    void systemPromptAsksForEachStepOnce() {
+        assertThat(ClaudeHelpProvider.SYSTEM_PROMPT).contains("State each step or fact once");
+    }
+
     @Test
     void ignoresCitationsToUnknownDocuments() {
         var result = parse(message("end_turn", "[" + citedText("답", 9, 0) + "]"));

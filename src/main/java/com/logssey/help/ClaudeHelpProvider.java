@@ -47,6 +47,7 @@ class ClaudeHelpProvider {
             Put a blank line between paragraphs and between groups of steps. Keep one idea per line,
             and name the screen first, then what to do there. Leave out anything the question did not ask for.
             Write the answer once. Do not restate the same steps or explanation in a second paragraph.
+            State each step or fact once: do not follow a sentence with a reworded copy of it, even to quote the guide.
             Use only the supplied guide documents. If the documents do not cover the question,
             say that the guide does not cover it and suggest a related question the guide does cover.
             You cannot see the user's keys, scan results, findings, cases, accounts or any stored data;

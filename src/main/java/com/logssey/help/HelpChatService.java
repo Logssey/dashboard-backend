@@ -188,15 +188,7 @@ class HelpChatService {
      * Counts and times are added by the panel from Logssey data. Shares the same call budget as questions.
      */
     ReportResponse report(String principal, ReportRequest request) {
-        if (request == null || request.memo() == null) throw new HelpChatException("MEMO_INVALID");
-        String memo = request.memo().strip();
-        if (memo.isEmpty() || memo.length() > HelpReport.MAX_MEMO_CHARS) throw new HelpChatException("MEMO_INVALID");
-        boolean rawSecret = HelpQuestionGuard.containsSecretLikeValue(memo);
-        memo = HelpPrivacyMask.mask(memo);
-        if (rawSecret || HelpQuestionGuard.containsSecretLikeValue(memo)) {
-            log.info("Help report rejected secret-like notes before dispatch");
-            throw new HelpChatException("QUESTION_REJECTED");
-        }
+        String memo = prepareMemo(request);
         if (!"READY".equals(readiness())) throw new HelpChatException("NOT_CONFIGURED");
 
         var permit = budget.acquire(principal);
@@ -219,6 +211,23 @@ class HelpChatService {
         }
         var draft = result.draft();
         return new ReportResponse(draft.summary(), draft.checked(), draft.actions(), draft.remaining(), permit.remainingToday());
+    }
+
+    /**
+     * The report notes' input path, shared with the live evaluation (design doc 18.10): length check, key check on the
+     * original text, masking, key check again. Throws MEMO_INVALID or QUESTION_REJECTED.
+     */
+    static String prepareMemo(ReportRequest request) {
+        if (request == null || request.memo() == null) throw new HelpChatException("MEMO_INVALID");
+        String memo = request.memo().strip();
+        if (memo.isEmpty() || memo.length() > HelpReport.MAX_MEMO_CHARS) throw new HelpChatException("MEMO_INVALID");
+        boolean rawSecret = HelpQuestionGuard.containsSecretLikeValue(memo);
+        memo = HelpPrivacyMask.mask(memo);
+        if (rawSecret || HelpQuestionGuard.containsSecretLikeValue(memo)) {
+            log.info("Help report rejected secret-like notes before dispatch");
+            throw new HelpChatException("QUESTION_REJECTED");
+        }
+        return memo;
     }
 
     private String readiness() {
