@@ -114,9 +114,14 @@ class ReportHtmlReadableTest {
                 "키가 위험한가", "검사 결과를 믿을 수 있나", "1개 신호", "30곳", "미분류 30",
                 "없음: 유효한 키가 지금도 있음", "먼저 볼 키");
         assertThat(html).contains("&lt;의미&gt;", "키 1 (AWS · &lt;테스트&gt;)").doesNotContain("<의미>", "<테스트>");
-        // 결론 → 먼저 읽는 결론(숫자) → 신호 순서
-        assertThat(html.indexOf("class=\"verdict")).isLessThan(html.indexOf("먼저 읽는 결론"));
-        assertThat(html.indexOf("먼저 읽는 결론")).isLessThan(html.indexOf("class=\"signals\""));
+        // 결론 → 운영 기준 집계(숫자) → 신호 순서. "결론"이 두 번 나오지 않는다
+        assertThat(html.indexOf("class=\"verdict")).isLessThan(html.indexOf("운영 기준 집계"));
+        assertThat(html.indexOf("운영 기준 집계")).isLessThan(html.indexOf("class=\"signals\""));
+        assertThat(html).doesNotContain("먼저 읽는 결론");
+        // 1 처리 우선순위가 비어도 "열린 항목이 없다"고만 끝내지 않고 위의 할 일로 안내한다
+        int priorities = html.indexOf("처리 우선순위</h2>"), vulnerabilities = html.indexOf("발견된 취약점</h2>");
+        String section1 = html.substring(priorities, vulnerabilities);
+        assertThat(section1).contains("위의 결론과 먼저 할 일부터 확인하세요").doesNotContain("리포트에 열린 항목이 없습니다");
         // 관련 항목이 없는 조치에 "관련 항목 0건"을 적지 않는다
         assertThat(html).doesNotContain("관련 항목 0건");
     }

@@ -179,8 +179,10 @@ public final class ReportHtmlRenderer {
         summary(html, c);
         riskSignals(html, c);
         if (c.priorities().isEmpty()) {
+            boolean hasVerdict = c.riskSignals() != null && c.riskSignals().verdict() != null;
             String whenConnected = c.vulnerabilities().findings().isEmpty()
-                    ? c.overview().dataAsOf() == null
+                    ? hasVerdict ? "우선순위를 정할 열린 항목은 없습니다. 위의 결론과 먼저 할 일부터 확인하세요."
+                    : c.overview().dataAsOf() == null
                         ? "데이터 기준 시각이 기록되지 않아 수집 여부와 점검 범위를 확인해야 합니다."
                         : "리포트에 열린 항목이 없습니다. 검사 범위와 데이터 기준 시각도 확인하세요."
                     : "우선순위를 정한 항목이 없습니다. 미평가 항목과 상세 목록을 확인하세요.";
@@ -270,7 +272,9 @@ public final class ReportHtmlRenderer {
     /** 입력 스냅샷에 있는 값만 요약하고, 판단에 필요한 제한도 같은 곳에서 안내한다. */
     private static void summary(StringBuilder html, ReportContent c) {
         var o = c.overview();
-        html.append("<div class=\"disclaimer\"><b>먼저 읽는 결론</b><p>")
+        // 위에 결론(verdict)이 있으면 이 상자는 숫자 집계라 이름을 바꿔 "결론"이 두 번 나오지 않게 한다
+        boolean hasVerdict = c.riskSignals() != null && c.riskSignals().verdict() != null && o.connected();
+        html.append("<div class=\"disclaimer\"><b>").append(hasVerdict ? "운영 기준 집계" : "먼저 읽는 결론").append("</b><p>")
                 .append(o.connected() ? h(o.headline()) : "리포트 데이터가 연결되지 않아 위험을 판단할 수 없습니다. 빈칸은 0건이 아닙니다.")
                 .append("</p>");
         if (o.connected() && o.keyMetric() != null) {
