@@ -23,8 +23,12 @@ public record ReportContent(String name, ReportPart part, LocalDate periodFrom, 
                 appendix, null);
     }
 
-    /** 먼저 읽는 결론 아래에 보이는 위험 신호와 먼저 볼 대상. 파트가 주지 않으면 리포트에 null 로 남는다 */
-    public record RiskSignals(List<ReportChapter.Signal> items, List<ReportChapter.Attention> attention) {
+    /**
+     * 먼저 읽는 결론에 보이는 판정·위험 신호·먼저 볼 대상. 파트가 주지 않으면 리포트에 null 로 남는다.
+     * verdict 가 없는 리포트(이전 형식)도 있다.
+     */
+    public record RiskSignals(List<ReportChapter.Signal> items, List<ReportChapter.Attention> attention,
+                              ReportChapter.Verdict verdict) {
     }
 
     /** 표지와 머리에 쓰는 값. connected 가 false 면 파트 데이터가 아직 연결되지 않은 리포트다 (빈칸은 0건이 아님) */

@@ -9,6 +9,7 @@ import com.logssey.overview.*;
 import com.logssey.secret.access.*;
 import com.logssey.secret.closure.SecretClosureService;
 import com.logssey.secret.command.SecretCommandExecutor;
+import com.logssey.report.ReportChapter;
 import com.logssey.secret.report.SecretReportChapterProvider;
 import com.logssey.secret.response.SecretLocationWorkflow;
 import com.logssey.secret.risk.SecretRiskQueryService;
@@ -142,14 +143,20 @@ class SecretOverviewProjectionIntegrationTest {
     var chapter=new SecretReportChapterProvider(access,projection,signals)
         .chapter(OffsetDateTime.now().minusDays(1),OffsetDateTime.now().plusDays(1),"security");
     assertThat(chapter.keyMetric().value()).isEqualTo(1);
-    var stopped=chapter.signals().stream().filter(x -> x.label().equals("검사에서 빠진 위치")).findFirst().orElseThrow();
+    var stopped=chapter.signals().stream().filter(x -> x.label().equals("검사가 멈춘 위치")).findFirst().orElseThrow();
     assertThat(stopped.found()).isTrue();
-    assertThat(stopped.origins()).isEqualTo("운영 0 · 테스트 0 · 미분류 1");
-    var stale=chapter.signals().stream().filter(x -> x.label().equals("완전한 전체 검사가 오래됨")).findFirst().orElseThrow();
+    assertThat(stopped.origins()).isEqualTo("미분류 1");
+    var stale=chapter.signals().stream().filter(x -> x.label().equals("끝까지 성공한 검사 없음")).findFirst().orElseThrow();
     assertThat(stale.found()).isTrue();
-    assertThat(chapter.headline()).startsWith("운영 기준 조치 검토 1건").contains("위험 신호");
-    assertThat(chapter.attention()).isNotEmpty();
-    assertThat(chapter.attention().toString()).doesNotContain("private");
+    assertThat(chapter.headline()).isEqualTo("운영 기준 조치 검토 1건 · 미평가 1건");
+    // 운영 케이스 조치가 먼저, 검사 신뢰도 조치가 뒤에 온다
+    assertThat(chapter.remediations()).extracting(ReportChapter.Remediation::title)
+        .containsSubsequence("노출 의심 시크릿 검토 및 교체","검사가 멈춘 대상 다시 검사하기");
+    assertThat(chapter.verdict()).isNotNull();
+    assertThat(chapter.verdict().title()).isNotBlank();
+    // 결론이 검사 신뢰도를 말하므로 0건 안내를 반복하지 않는다 (여기서는 1건이라 원래도 없음)
+    assertThat(chapter.note()).isNull();
+    assertThat(chapter.toString()).doesNotContain("private-path");
   }
   @Test void testOnlyObservationCannotGenerateAProductionReport() {
     grantGlobal();

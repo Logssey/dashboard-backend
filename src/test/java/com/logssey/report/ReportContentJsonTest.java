@@ -26,10 +26,23 @@ class ReportContentJsonTest {
 
     @Test void 위험_신호를_저장하고_그대로_읽는다() {
         var signals = new ReportContent.RiskSignals(
-                List.of(new ReportChapter.Signal("검사에서 빠진 위치", true, 30, "곳", "운영 0 · 테스트 0 · 미분류 30", "m")),
-                List.of(new ReportChapter.Attention(1, "키 1 (AWS · 테스트)", List.of("진짜 키 가능성"))));
+                List.of(new ReportChapter.Signal(ReportChapter.COVERAGE, "검사가 멈춘 위치", true, 30, "곳", "미분류 30", "m")),
+                List.of(new ReportChapter.Attention(1, "키 1 (AWS · 테스트)", List.of("진짜일 수 있는 테스트 키"))),
+                new ReportChapter.Verdict("CAUTION", "이 리포트의 0건은 믿기 어려워요", "d"));
         var read = mapper.readValue(mapper.writeValueAsString(content(signals)), ReportContent.class);
         assertThat(read.riskSignals()).isEqualTo(signals);
+    }
+
+    @Test void 결론과_묶음이_없던_첫_형식의_신호도_읽는다() {
+        var json = (ObjectNode) mapper.readTree(mapper.writeValueAsString(content(new ReportContent.RiskSignals(
+                List.of(new ReportChapter.Signal(null, "l", true, 1, "곳", null, "m")), List.of(), null))));
+        var signals = (ObjectNode) json.get("riskSignals");
+        signals.remove("verdict");
+        ((ObjectNode) signals.get("items").get(0)).remove("group");
+        var read = mapper.readValue(json.toString(), ReportContent.class);
+        assertThat(read.riskSignals().verdict()).isNull();
+        assertThat(read.riskSignals().items().getFirst().group()).isNull();
+        assertThat(read.riskSignals().items().getFirst().label()).isEqualTo("l");
     }
 
     @Test void 위험_신호가_없던_예전_리포트도_읽는다() {

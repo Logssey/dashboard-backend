@@ -22,6 +22,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 시크릿 리포트의 위험 신호. 건수(운영 출처 케이스)와 달리 모든 출처를 보고, 출처는 신호마다 따로 밝힌다.
+ * 신호는 결론(verdict)과 먼저 할 일(remediation)로도 바꿔 준다.
  * 시크릿 값·이름·경로·계정·내부 ID는 싣지 않는다. 호출자는 전체 SECURITY 권한을 이미 확인했다.
  */
 @Component
@@ -30,13 +31,23 @@ public class SecretReportSignals {
     static final int ATTENTION_LIMIT = 5;
     private static final List<String> ORIGINS = List.of("PRODUCTION", "TEST", "UNCLASSIFIED");
     private static final Map<String, String> ORIGIN_LABEL = Map.of("PRODUCTION", "운영", "TEST", "테스트", "UNCLASSIFIED", "미분류");
+    private static final String KEY = ReportChapter.KEY_RISK;
+    private static final String COVERAGE = ReportChapter.COVERAGE;
 
     /** 신호 계산에 쓰는 연결별 검사 상태. lastSuccessfulFullScan 이 null 이면 완전히 성공한 전체 검사가 없다 */
     public record ConnectionScan(String provider, OffsetDateTime lastSuccessfulFullScan) {
     }
 
-    public record Signals(List<ReportChapter.Signal> items, List<ReportChapter.Attention> attention) {
-        static final Signals NONE = new Signals(List.of(), List.of());
+    /**
+     * @param actions 신호에서 나온 먼저 할 일 (급한 순). 리포트의 공통 조치 칸에 들어간다
+     */
+    public record Signals(List<ReportChapter.Signal> items, List<ReportChapter.Attention> attention,
+                          ReportChapter.Verdict verdict, List<ReportChapter.Remediation> actions) {
+        static final Signals NONE = new Signals(List.of(), List.of(), null, List.of());
+
+        boolean coverageProblem() {
+            return items.stream().anyMatch(s -> COVERAGE.equals(s.group()) && s.found());
+        }
     }
 
     private final SecretLocationRepository locations;
@@ -93,28 +104,79 @@ public class SecretReportSignals {
         var unknown = rows.stream().filter(r -> !notScannedScopes.contains(r.scopeId()) && "UNKNOWN".equals(r.presence())).toList();
         var staleScans = scans.stream().filter(s -> s.lastSuccessfulFullScan() == null
                 || s.lastSuccessfulFullScan().isBefore(now.minus(FULL_SCAN_STALE_AFTER))).toList();
+        long validKeys = distinct(validPresent);
+        long stoppedScopes = stopped.stream().map(SecretLocationRepository.Row::scopeId).distinct().count();
+        long stoppedKeys = distinct(stopped);
+        String staleProviders = staleScans.stream().map(ConnectionScan::provider).distinct().sorted()
+                .reduce((a, b) -> a + "·" + b).orElse(null);
 
         List<ReportChapter.Signal> items = new ArrayList<>();
-        items.add(signal("유효한 키가 지금도 있음", distinct(validPresent), "개 키", originsOfSecrets(validPresent),
+        items.add(signal(KEY, "유효한 키가 지금도 있음", validKeys, "개 키", originsOfSecrets(validPresent),
                 "실제로 쓸 수 있는 키가 아직 남아 있습니다. 가장 먼저 교체·폐기하세요."));
-        items.add(new ReportChapter.Signal("진짜 키 가능성 (테스트 표시)", !possibleReal.isEmpty(), possibleReal.size(), "개 키",
-                originsOf(possibleReal, secretOrigins),
-                "테스트용으로 표시됐지만 진짜 키일 수 있습니다. 테스트 표시를 다시 검토하세요."));
-        items.add(signal("이상 노출이 지금도 있음", abnormalPresent.size(), "곳", originsOfRows(abnormalPresent),
-                "있으면 안 되는 위치에 키가 남아 있습니다. 위치에서 제거하고 키를 교체하세요."));
-        items.add(signal("검사에서 빠진 위치", stopped.size(), "곳", originsOfRows(stopped),
-                "검사 대상에서 빠진 저장소라 마지막 관측 상태로 멈춰 있습니다. 실제 상태는 알 수 없습니다."));
-        items.add(signal("있음·사라짐 판단 불가", unknown.size(), "곳", originsOfRows(unknown),
-                "검사가 완전하지 않아 키가 아직 있는지 확정하지 못했습니다. 0건이어도 안전하다는 뜻이 아닙니다."));
-        String providers = staleScans.stream().map(ConnectionScan::provider).distinct().sorted().reduce((a, b) -> a + "·" + b).orElse(null);
-        items.add(new ReportChapter.Signal("완전한 전체 검사가 오래됨", !staleScans.isEmpty(), staleScans.size(), "개 연결",
-                providers,
-                "최근 " + FULL_SCAN_STALE_AFTER.toDays() + "일 안에 완전히 성공한 전체 검사가 없습니다. 이 연결의 '없음'은 믿을 수 없습니다."));
-        // 있음을 위로, 그 안에서는 정한 순서를 유지한다
-        items.sort(Comparator.comparing((ReportChapter.Signal s) -> !s.found()));
-        return new Signals(List.copyOf(items), attention(rows, possibleReal, notScannedScopes, secretOrigins));
+        items.add(signal(KEY, "진짜일 수 있는 테스트 키", possibleReal.size(), "개 키", originsOf(possibleReal, secretOrigins),
+                "테스트용으로 표시됐지만 진짜 키일 수 있습니다."));
+        items.add(signal(KEY, "있으면 안 되는 곳의 키", abnormalPresent.size(), "곳", originsOfRows(abnormalPresent),
+                "허용되지 않은 위치에 키가 지금도 남아 있습니다."));
+        items.add(signal(COVERAGE, "검사가 멈춘 위치", stopped.size(), "곳", originsOfRows(stopped),
+                "검사 대상에서 빠져 마지막으로 본 상태에 멈춰 있습니다. 지금 상태는 알 수 없습니다."));
+        items.add(new ReportChapter.Signal(COVERAGE, "끝까지 성공한 검사 없음", !staleScans.isEmpty(), staleScans.size(),
+                "개 연결", staleProviders,
+                "최근 " + FULL_SCAN_STALE_AFTER.toDays() + "일 안에 끝까지 성공한 전체 검사가 없어, 키가 사라졌는지 확정하지 못합니다."));
+        items.add(signal(COVERAGE, "있는지 없는지 모름", unknown.size(), "곳", originsOfRows(unknown),
+                "검사가 불완전해 키가 아직 있는지 확정하지 못한 위치입니다."));
+
+        // 먼저 할 일: 키 위험 → 검사 신뢰도 순. 같은 원인은 하나로 묶는다
+        List<ReportChapter.Remediation> actions = new ArrayList<>();
+        if (validKeys > 0) actions.add(new ReportChapter.Remediation("유효한 키 교체·폐기",
+                "실제로 쓸 수 있는 키가 남아 있습니다. 사용처를 확인하고 키를 교체·폐기한 뒤 다시 검사하세요.",
+                "유효한 키 " + validKeys + "개", "/secrets"));
+        if (!possibleReal.isEmpty()) actions.add(new ReportChapter.Remediation("진짜일 수 있는 테스트 키 다시 검토",
+                "테스트용으로 표시된 키 중 진짜일 수 있는 키가 있습니다. 실제로 쓰는 키인지 확인하고, 진짜라면 교체·폐기하세요.",
+                "키 " + possibleReal.size() + "개 (" + originsOf(possibleReal, secretOrigins) + ")", "/secrets"));
+        if (!abnormalPresent.isEmpty()) actions.add(new ReportChapter.Remediation("허용되지 않은 위치의 키 정리",
+                "있으면 안 되는 위치에 키가 남아 있습니다. 위치에서 지우고 키를 교체하세요.",
+                "위치 " + abnormalPresent.size() + "곳", "/secrets"));
+        if (!stopped.isEmpty()) actions.add(new ReportChapter.Remediation("검사가 멈춘 대상 다시 검사하기",
+                "검사 대상 " + stoppedScopes + "곳이 검사에서 빠져 있습니다. 일부러 뺀 것인지 확인하고, 아니라면 다시 검사 대상에 넣으세요.",
+                "멈춘 키 " + stoppedKeys + "개 · 위치 " + stopped.size() + "곳", "/secrets/connections"));
+        if (!staleScans.isEmpty() || !unknown.isEmpty()) actions.add(new ReportChapter.Remediation("전체 검사가 끝까지 성공하도록 정리",
+                (staleProviders == null ? "" : staleProviders + " 연결에 ")
+                        + "최근 " + FULL_SCAN_STALE_AFTER.toDays() + "일 안에 끝까지 성공한 검사가 없습니다. 검사 기록에서 부분 성공·실패 이유를 확인하세요.",
+                unknown.isEmpty() ? null : "있는지 없는지 모르는 위치 " + unknown.size() + "곳", "/secrets/history"));
+
+        var verdict = verdict(validKeys, possibleReal.size(), abnormalPresent.size(), stoppedScopes, staleProviders, unknown.size());
+        return new Signals(List.copyOf(items), attention(rows, possibleReal, notScannedScopes, secretOrigins), verdict,
+                List.copyOf(actions));
     }
 
+    /** 신호를 한 문장으로 읽는다. 키 위험을 먼저 말하고, 검사를 믿기 어려우면 덧붙인다 */
+    static ReportChapter.Verdict verdict(long valid, long possibleReal, long abnormal, long stoppedScopes,
+                                         String staleProviders, long unknown) {
+        List<String> blind = new ArrayList<>();
+        if (stoppedScopes > 0) blind.add("검사가 멈춘 대상 " + stoppedScopes + "곳");
+        if (staleProviders != null) blind.add(staleProviders + " 끝까지 성공한 검사 없음");
+        if (unknown > 0) blind.add("있는지 없는지 모르는 위치 " + unknown + "곳");
+        String blindText = String.join(" · ", blind);
+        if (valid > 0) {
+            return new ReportChapter.Verdict("DANGER", "지금 쓸 수 있는 키가 " + valid + "개 남아 있어요",
+                    "가장 먼저 교체·폐기하세요." + (blind.isEmpty() ? "" : " 검사가 불완전해 더 있을 수 있어요 (" + blindText + ")."));
+        }
+        if (possibleReal > 0 || abnormal > 0) {
+            String title = possibleReal > 0 ? "진짜일 수 있는 테스트 키가 " + possibleReal + "개 있어요"
+                    : "있으면 안 되는 곳에 키가 " + abnormal + "곳 남아 있어요";
+            return new ReportChapter.Verdict("WARNING", title,
+                    blind.isEmpty() ? "아래 '먼저 할 일' 순서대로 확인하세요."
+                            : "검사가 불완전해 운영 기준 0건도 믿기 어려워요 (" + blindText + ").");
+        }
+        if (!blind.isEmpty()) {
+            return new ReportChapter.Verdict("CAUTION", "이 리포트의 0건은 믿기 어려워요",
+                    blindText + ". 검사를 바로잡은 뒤 다시 확인하세요.");
+        }
+        return new ReportChapter.Verdict("OK", "확인된 위험 신호가 없어요",
+                "검사가 끝까지 성공했고 위험 신호가 없습니다. 점검 범위는 부록에서 확인하세요.");
+    }
+
+    /** 키 자체에 위험 신호가 있는 키만 올린다. 검사 신뢰도 문제는 '먼저 할 일'에서 한 번에 다룬다 */
     private static List<ReportChapter.Attention> attention(List<SecretLocationRepository.Row> rows, Set<Long> possibleReal,
                                                            Set<Long> notScannedScopes, Map<Long, Set<String>> secretOrigins) {
         record Score(long secretId, String issuer, int score, List<String> reasons) {
@@ -128,16 +190,16 @@ public class SecretReportSignals {
             int score = 0;
             List<String> reasons = new ArrayList<>();
             if (list.stream().anyMatch(r -> "VALID".equals(r.validity()) && "PRESENT".equals(r.presence()))) {
-                score += 100; reasons.add("유효한 키가 지금도 있음");
+                score += 100; reasons.add("지금 쓸 수 있는 키");
             }
-            if (possibleReal.contains(entry.getKey())) { score += 80; reasons.add("진짜 키 가능성"); }
+            if (possibleReal.contains(entry.getKey())) { score += 80; reasons.add("진짜일 수 있는 테스트 키"); }
             long abnormal = list.stream().filter(r -> "ABNORMAL".equals(r.exposure()) && "PRESENT".equals(r.presence())).count();
-            if (abnormal > 0) { score += 50; reasons.add("이상 노출 " + abnormal + "곳"); }
-            long stopped = list.stream().filter(r -> notScannedScopes.contains(r.scopeId()) && !"MISSING".equals(r.presence())).count();
-            if (stopped > 0) { score += 20; reasons.add("검사에서 빠진 위치 " + stopped + "곳"); }
-            long unknown = list.stream().filter(r -> !notScannedScopes.contains(r.scopeId()) && "UNKNOWN".equals(r.presence())).count();
-            if (unknown > 0) { score += 10; reasons.add("판단 불가 위치 " + unknown + "곳"); }
+            if (abnormal > 0) { score += 50; reasons.add("있으면 안 되는 곳 " + abnormal + "곳"); }
             if (score == 0) continue;
+            long stopped = list.stream().filter(r -> notScannedScopes.contains(r.scopeId()) && !"MISSING".equals(r.presence())).count();
+            if (stopped > 0) reasons.add("검사 멈춤 " + stopped + "곳");
+            long unknown = list.stream().filter(r -> !notScannedScopes.contains(r.scopeId()) && "UNKNOWN".equals(r.presence())).count();
+            if (unknown > 0) reasons.add("있는지 모름 " + unknown + "곳");
             String issuer = list.isEmpty() ? null : list.getFirst().issuer();
             scored.add(new Score(entry.getKey(), issuer, score, reasons));
         }
@@ -158,8 +220,8 @@ public class SecretReportSignals {
         return issuer != null && issuer.matches("[A-Z][A-Z0-9_]{1,30}") ? issuer : "종류 미상";
     }
 
-    private static ReportChapter.Signal signal(String label, long count, String unit, String origins, String meaning) {
-        return new ReportChapter.Signal(label, count > 0, count, unit, origins, meaning);
+    private static ReportChapter.Signal signal(String group, String label, long count, String unit, String origins, String meaning) {
+        return new ReportChapter.Signal(group, label, count > 0, count, unit, origins, meaning);
     }
 
     private static long distinct(List<SecretLocationRepository.Row> rows) {
@@ -189,9 +251,10 @@ public class SecretReportSignals {
         return format(counts);
     }
 
+    /** 0이 아닌 출처만 적는다. 모두 0이면 null */
     private static String format(Map<String, Long> counts) {
         List<String> parts = new ArrayList<>();
-        counts.forEach((origin, n) -> parts.add(ORIGIN_LABEL.get(origin) + " " + n));
-        return String.join(" · ", parts);
+        counts.forEach((origin, n) -> { if (n > 0) parts.add(ORIGIN_LABEL.get(origin) + " " + n); });
+        return parts.isEmpty() ? null : String.join(" · ", parts);
     }
 }

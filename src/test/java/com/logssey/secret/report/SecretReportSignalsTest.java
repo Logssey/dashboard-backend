@@ -25,60 +25,91 @@ class SecretReportSignalsTest {
         return s.items().stream().filter(i -> i.label().equals(label)).findFirst().orElseThrow();
     }
 
-    @Test void 오늘_운영과_같은_상황에서_검사_사각지대와_진짜_키_가능성을_드러낸다() {
+    /** 오늘 운영과 같은 모양: 검사 멈춤 2곳, 진짜일 수 있는 테스트 키, GitHub 끝까지 성공한 검사 없음 */
+    private static SecretReportSignals.Signals today() {
         var rows = List.of(
-                // 검사에서 빠진 저장소(6)의 위치 2곳
                 row(1, 11, 6, "UNCLASSIFIED", "UNKNOWN", "ABNORMAL", "UNCHECKED", "CONFIRMED", null),
-                row(2, 12, 6, "UNCLASSIFIED", "UNKNOWN", "ABNORMAL", "UNCHECKED", "CONFIRMED", null),
-                // 검사 중인 저장소(18)의 위치: 지금도 있음
-                row(3, 13, 18, "UNCLASSIFIED", "PRESENT", "ABNORMAL", "UNCHECKED", "CONFIRMED", null),
-                // 테스트 표시지만 진짜일 수 있는 키
-                row(4, 14, 15, "TEST", "PRESENT", "NORMAL", "UNCHECKED", "CONFIRMED", null),
+                row(2, 12, 16, "UNCLASSIFIED", "UNKNOWN", "NORMAL", "UNCHECKED", "CONFIRMED", null),
+                row(3, 13, 18, "UNCLASSIFIED", "PRESENT", "NORMAL", "UNCHECKED", "CONFIRMED", null),
+                row(4, 14, 15, "TEST", "UNKNOWN", "NORMAL", "UNCHECKED", "CONFIRMED", null),
                 // 키 목록 정보(메타데이터)는 노출 신호가 아니다
                 row(5, 15, 10, "PRODUCTION", "PRESENT", "ABNORMAL", "VALID", "METADATA_ONLY", null));
-        var result = SecretReportSignals.compute(rows, Map.of(4L, "POSSIBLE_REAL", 3L, "VERIFIED_SYNTHETIC"), Set.of(6L),
+        return SecretReportSignals.compute(rows, Map.of(4L, "POSSIBLE_REAL", 3L, "VERIFIED_SYNTHETIC"), Set.of(6L, 16L),
                 List.of(new SecretReportSignals.ConnectionScan("GITHUB", null),
                         new SecretReportSignals.ConnectionScan("AWS", NOW.minusDays(1))), NOW);
-
-        assertThat(signal(result, "검사에서 빠진 위치")).satisfies(s -> {
-            assertThat(s.found()).isTrue();
-            assertThat(s.count()).isEqualTo(2);
-            assertThat(s.origins()).isEqualTo("운영 0 · 테스트 0 · 미분류 2");
-        });
-        assertThat(signal(result, "진짜 키 가능성 (테스트 표시)").count()).isEqualTo(1);
-        assertThat(signal(result, "진짜 키 가능성 (테스트 표시)").origins()).isEqualTo("운영 0 · 테스트 1 · 미분류 0");
-        assertThat(signal(result, "이상 노출이 지금도 있음").count()).isEqualTo(1);
-        // 메타데이터의 VALID 는 노출된 키가 아니다
-        assertThat(signal(result, "유효한 키가 지금도 있음").found()).isFalse();
-        // 판단 불가는 검사 중인 저장소만 센다 (빠진 저장소는 따로 센다)
-        assertThat(signal(result, "있음·사라짐 판단 불가").found()).isFalse();
-        assertThat(signal(result, "완전한 전체 검사가 오래됨")).satisfies(s -> {
-            assertThat(s.count()).isEqualTo(1);
-            assertThat(s.origins()).isEqualTo("GITHUB");
-        });
-        // 있음 신호가 먼저 온다
-        assertThat(result.items().stream().map(ReportChapter.Signal::found).toList())
-                .containsExactly(true, true, true, true, false, false);
-
-        assertThat(result.attention()).hasSize(4);
-        assertThat(result.attention().getFirst().label()).isEqualTo("키 1 (AWS · 테스트)");
-        assertThat(result.attention().getFirst().reasons()).containsExactly("진짜 키 가능성");
-        assertThat(result.attention().get(1).reasons()).containsExactly("이상 노출 1곳");
-        assertThat(result.attention()).extracting(ReportChapter.Attention::rank).containsExactly(1, 2, 3, 4);
     }
 
-    @Test void 유효한_키는_다른_신호보다_먼저_보여준다() {
+    @Test void 신호를_키_위험과_검사_신뢰도로_나누고_0인_출처는_적지_않는다() {
+        var result = today();
+        assertThat(result.items()).extracting(ReportChapter.Signal::group).containsExactly(
+                ReportChapter.KEY_RISK, ReportChapter.KEY_RISK, ReportChapter.KEY_RISK,
+                ReportChapter.COVERAGE, ReportChapter.COVERAGE, ReportChapter.COVERAGE);
+        assertThat(signal(result, "진짜일 수 있는 테스트 키")).satisfies(s -> {
+            assertThat(s.found()).isTrue();
+            assertThat(s.origins()).isEqualTo("테스트 1");
+        });
+        assertThat(signal(result, "검사가 멈춘 위치")).satisfies(s -> {
+            assertThat(s.count()).isEqualTo(2);
+            assertThat(s.origins()).isEqualTo("미분류 2");
+        });
+        assertThat(signal(result, "있는지 없는지 모름").origins()).isEqualTo("테스트 1");
+        assertThat(signal(result, "끝까지 성공한 검사 없음").origins()).isEqualTo("GITHUB");
+        // 메타데이터의 VALID 는 노출된 키가 아니고, 없는 신호는 출처를 적지 않는다
+        assertThat(signal(result, "유효한 키가 지금도 있음")).satisfies(s -> {
+            assertThat(s.found()).isFalse();
+            assertThat(s.origins()).isNull();
+        });
+        assertThat(signal(result, "있으면 안 되는 곳의 키").found()).isFalse();
+    }
+
+    @Test void 결론은_키_위험을_먼저_말하고_검사를_믿기_어려우면_덧붙인다() {
+        var v = today().verdict();
+        assertThat(v.level()).isEqualTo("WARNING");
+        assertThat(v.title()).isEqualTo("진짜일 수 있는 테스트 키가 1개 있어요");
+        assertThat(v.detail()).contains("운영 기준 0건도 믿기 어려워요", "검사가 멈춘 대상 2곳", "GITHUB 끝까지 성공한 검사 없음",
+                "있는지 없는지 모르는 위치 1곳");
+    }
+
+    @Test void 먼저_할_일은_같은_원인을_하나로_묶어_급한_순으로_만든다() {
+        var actions = today().actions();
+        assertThat(actions).extracting(ReportChapter.Remediation::title).containsExactly(
+                "진짜일 수 있는 테스트 키 다시 검토", "검사가 멈춘 대상 다시 검사하기", "전체 검사가 끝까지 성공하도록 정리");
+        assertThat(actions.get(1).how()).contains("검사 대상 2곳");
+        assertThat(actions.get(1).impact()).isEqualTo("멈춘 키 2개 · 위치 2곳");
+        assertThat(actions.get(2).how()).startsWith("GITHUB 연결에");
+        assertThat(actions).extracting(ReportChapter.Remediation::link).doesNotContainNull();
+    }
+
+    @Test void 먼저_볼_키에는_키_자체가_위험한_것만_올린다() {
+        var attention = today().attention();
+        // 검사가 멈춘 것만으로는 올리지 않는다 (먼저 할 일에서 한 번에 다룬다)
+        assertThat(attention).hasSize(1);
+        assertThat(attention.getFirst().label()).isEqualTo("키 1 (AWS · 테스트)");
+        assertThat(attention.getFirst().reasons()).containsExactly("진짜일 수 있는 테스트 키", "있는지 모름 1곳");
+    }
+
+    @Test void 유효한_키는_가장_위험하다고_말한다() {
         var rows = List.of(
                 row(1, 11, 18, "UNCLASSIFIED", "UNKNOWN", "NORMAL", "UNCHECKED", "CONFIRMED", null),
-                row(2, 12, 18, "PRODUCTION", "PRESENT", "NORMAL", "VALID", "CONFIRMED", null));
+                row(2, 12, 18, "PRODUCTION", "PRESENT", "ABNORMAL", "VALID", "CONFIRMED", null));
         var result = SecretReportSignals.compute(rows, Map.of(), Set.of(), List.of(), NOW);
-        assertThat(signal(result, "유효한 키가 지금도 있음").origins()).isEqualTo("운영 1 · 테스트 0 · 미분류 0");
+        assertThat(result.verdict().level()).isEqualTo("DANGER");
+        assertThat(result.verdict().title()).isEqualTo("지금 쓸 수 있는 키가 1개 남아 있어요");
+        assertThat(result.actions().getFirst().title()).isEqualTo("유효한 키 교체·폐기");
         assertThat(result.attention().getFirst().label()).isEqualTo("키 1 (AWS · 운영)");
-        assertThat(result.attention().getFirst().reasons()).containsExactly("유효한 키가 지금도 있음");
-        assertThat(result.attention().get(1).reasons()).containsExactly("판단 불가 위치 1곳");
+        assertThat(result.attention().getFirst().reasons()).containsExactly("지금 쓸 수 있는 키", "있으면 안 되는 곳 1곳");
     }
 
-    @Test void 해결된_위치와_사라진_위치는_신호가_아니고_신호가_없으면_모두_없음이다() {
+    @Test void 키_위험_없이_검사만_불완전하면_0건을_믿기_어렵다고_말한다() {
+        var rows = List.of(row(1, 11, 6, "UNCLASSIFIED", "UNKNOWN", "NORMAL", "UNCHECKED", "CONFIRMED", null));
+        var result = SecretReportSignals.compute(rows, Map.of(), Set.of(6L), List.of(), NOW);
+        assertThat(result.verdict().level()).isEqualTo("CAUTION");
+        assertThat(result.verdict().title()).isEqualTo("이 리포트의 0건은 믿기 어려워요");
+        assertThat(result.attention()).isEmpty();
+        assertThat(result.coverageProblem()).isTrue();
+    }
+
+    @Test void 해결된_위치와_사라진_위치는_신호가_아니고_신호가_없으면_OK다() {
         var rows = List.of(
                 row(1, 11, 18, "PRODUCTION", "PRESENT", "ABNORMAL", "VALID", "CONFIRMED", "RESOLVED"),
                 row(2, 12, 6, "PRODUCTION", "MISSING", "ABNORMAL", "UNCHECKED", "CONFIRMED", null));
@@ -86,22 +117,17 @@ class SecretReportSignalsTest {
                 List.of(new SecretReportSignals.ConnectionScan("GITHUB", NOW.minusHours(3))), NOW);
         assertThat(result.items()).allSatisfy(s -> assertThat(s.found()).isFalse());
         assertThat(result.attention()).isEmpty();
+        assertThat(result.actions()).isEmpty();
+        assertThat(result.verdict().level()).isEqualTo("OK");
+        assertThat(result.coverageProblem()).isFalse();
     }
 
-    @Test void 먼저_볼_대상은_다섯_개까지이고_이름이나_위치를_싣지_않는다() {
-        var rows = new java.util.ArrayList<SecretLocationRepository.Row>();
-        for (long i = 1; i <= 8; i++) rows.add(row(i, 100 + i, 6, "UNCLASSIFIED", "UNKNOWN", "NORMAL", "UNCHECKED", "CONFIRMED", null));
-        var result = SecretReportSignals.compute(rows, Map.of(), Set.of(6L), List.of(), NOW);
-        assertThat(result.attention()).hasSize(SecretReportSignals.ATTENTION_LIMIT);
-        String text = result.toString();
-        assertThat(text).doesNotContain(PRIVATE).doesNotContain("AWS_ACCESS_KEY_PAIR");
-    }
-
-    @Test void 발급처가_정해진_코드가_아니면_싣지_않는다() {
+    @Test void 이름이나_위치를_싣지_않고_정해진_발급처_코드만_쓴다() {
         var odd = new SecretLocationRepository.Row(1, "acme-prod-key", "X", "CONFIRMED", PRIVATE, 1, 2, 6, "GITHUB",
-                "TEST", "UNKNOWN", "NORMAL", "UNKNOWN", NOW, NOW, null, 1, 1, null, null, null, null, "UNCHECKED",
+                "TEST", "UNKNOWN", "NORMAL", "PRESENT", NOW, NOW, null, 1, 1, null, null, null, null, "VALID",
                 null, null, null, null, null, null, null, null, false, false, null);
-        var result = SecretReportSignals.compute(List.of(odd), Map.of(), Set.of(6L), List.of(), NOW);
+        var result = SecretReportSignals.compute(List.of(odd), Map.of(), Set.of(), List.of(), NOW);
         assertThat(result.attention().getFirst().label()).isEqualTo("키 1 (종류 미상 · 테스트)");
+        assertThat(today().toString()).doesNotContain(PRIVATE).doesNotContain("AWS_ACCESS_KEY_PAIR");
     }
 }

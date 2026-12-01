@@ -37,7 +37,8 @@ public final class ReportHtmlRenderer {
                 .append(".disclaimer .summary-note{font-size:10px;font-weight:400;line-height:1.65;color:#43516a}.disclaimer .summary-metric{font-size:11px;color:#4935a2}")
                 .append(".report-date{white-space:nowrap;overflow-wrap:normal}")
                 .append(".keep-with-next{break-inside:avoid;page-break-inside:avoid}h3{break-after:avoid;page-break-after:avoid}")
-                .append(".signals{margin-bottom:16px;break-inside:avoid}.signals h3 small{margin-left:6px;color:var(--muted);font-size:9px;font-weight:400}.signals .nowrap{white-space:nowrap}.signals .signal-found td:first-child{border-left:3px solid var(--crit)}.signals .signal-none{color:var(--muted)}.attention{margin:0;padding-left:18px;font-size:9px;line-height:1.6}.attention li{padding:3px 0}.attention small{display:block;color:var(--muted);font-size:8px}")
+                .append(".verdict{margin-bottom:12px;padding:14px 16px;border-radius:10px;border:2px solid var(--line);break-inside:avoid}.verdict b{font-size:9px;letter-spacing:.08em;color:var(--muted)}.verdict p{margin:4px 0 0;font-size:10px;line-height:1.6}.verdict .verdict-title{font-size:15px;font-weight:800}.verdict.danger{border-color:var(--crit);background:#fae9ec}.verdict.warning{border-color:var(--high);background:#fdeee3}.verdict.caution{border-color:var(--med);background:#fff6e5}.verdict.ok{border-color:var(--low);background:#eef3f8}")
+                .append(".signals{margin-bottom:16px}.signals h3 small{margin-left:6px;color:var(--muted);font-size:9px;font-weight:400}.signals table{margin-top:4px}.signals td small{font-weight:400}.signals .nowrap{white-space:nowrap;text-align:right;width:22%}.signals .signal-found td:first-child{border-left:3px solid var(--crit)}.signal-none{margin:4px 0 0;color:var(--muted);font-size:9px}.todo,.attention{margin:0;padding-left:18px;font-size:10px;line-height:1.6}.todo li,.attention li{padding:3px 0}.todo small,.attention small{display:block;color:var(--muted);font-size:8px}")
                 .append("@media print{table{font-size:9pt}.finding dd,.card p,.card ol,.plain{font-size:9pt}.limit-note,.limitations li{font-size:8.5pt}.status-strip span,.finding dt{font-size:8pt}}")
                 .append("</style></head><body>")
                 .append("<aside class=\"print-help\">브라우저 인쇄 메뉴에서 PDF로 저장할 수 있습니다.</aside><main class=\"report\">");
@@ -130,9 +131,10 @@ public final class ReportHtmlRenderer {
             html.append("<div class=\"empty\">").append(empty(c, "공통 조치가 없습니다.")).append("</div>");
         }
         r.actions().forEach(a -> html.append("<div class=\"card\"><b><span class=\"rank\">").append(a.rank())
-                .append("</span> ").append(h(a.title())).append("</b><p>").append(h(a.how())).append("</p><small>관련 항목 ")
-                .append(a.findingIds().size()).append("건").append(a.findingIds().isEmpty() ? "" : ": " + h(ids(a.findingIds())))
-                .append(a.impact() == null ? "" : " · 리포트가 제시한 영향: " + h(a.impact())).append("</small></div>"));
+                .append("</span> ").append(h(a.title())).append("</b><p>").append(h(a.how())).append("</p><small>")
+                .append(a.findingIds().isEmpty() ? "" : "관련 항목 " + a.findingIds().size() + "건: " + h(ids(a.findingIds())))
+                .append(a.impact() == null ? "" : (a.findingIds().isEmpty() ? "" : " · ") + "리포트가 제시한 영향: " + h(a.impact()))
+                .append("</small></div>"));
         if (!r.actions().isEmpty()) {
             html.append("<p class=\"limit-note\">위 영향은 리포트의 예상입니다. 변경 전 영향을 검토하고 적용 후 다시 점검하세요.</p>");
         }
@@ -173,6 +175,7 @@ public final class ReportHtmlRenderer {
 
     private static void priorities(StringBuilder html, ReportContent c) {
         html.append("<section class=\"page\">").append(heading(1, "처리 우선순위", "기한 초과 → 위험도 → 오래된 순, 급한 것부터 5건"));
+        verdict(html, c);
         summary(html, c);
         riskSignals(html, c);
         if (c.priorities().isEmpty()) {
@@ -197,29 +200,64 @@ public final class ReportHtmlRenderer {
         html.append("</section>");
     }
 
-    /** 건수로 드러나지 않는 위험 신호와 먼저 볼 대상. 파트가 주지 않았거나 예전 리포트면 그리지 않는다. */
+    private static final Map<String, String> SIGNAL_GROUP = Map.of(ReportChapter.KEY_RISK, "키가 위험한가",
+            ReportChapter.COVERAGE, "검사 결과를 믿을 수 있나");
+
+    /** 신호를 한 문장으로 읽은 결론. 숫자보다 먼저 보여 준다. 예전 리포트에는 없다. */
+    private static void verdict(StringBuilder html, ReportContent c) {
+        var r = c.riskSignals();
+        if (r == null || r.verdict() == null || !c.overview().connected()) return;
+        var v = r.verdict();
+        String level = v.level() == null ? "caution" : v.level().toLowerCase(java.util.Locale.ROOT);
+        if (!java.util.Set.of("danger", "warning", "caution", "ok").contains(level)) level = "caution";
+        html.append("<div class=\"verdict ").append(level).append("\"><b>결론</b><p class=\"verdict-title\">")
+                .append(h(v.title())).append("</p>").append(v.detail() == null ? "" : "<p>" + h(v.detail()) + "</p>")
+                .append("</div>");
+    }
+
+    /** 먼저 할 일 → 신호(묶음별, 있음만 자세히) → 먼저 볼 키. 파트가 주지 않았거나 예전 리포트면 그리지 않는다. */
     private static void riskSignals(StringBuilder html, ReportContent c) {
         var r = c.riskSignals();
         if (r == null || !c.overview().connected() || (r.items().isEmpty() && r.attention().isEmpty())) {
             return;
         }
-        long found = r.items().stream().filter(ReportChapter.Signal::found).count();
-        html.append("<div class=\"signals\"><h3>위험 신호 <small>")
-                .append(found == 0 ? "확인된 신호 없음 · 아래 범위도 함께 확인하세요" : found + "개 신호 확인 · 위에서부터 확인하세요")
-                .append("</small></h3>");
-        if (!r.items().isEmpty()) {
-            html.append("<table><thead><tr><th>신호</th><th>결과</th><th>출처별</th><th>의미</th></tr></thead><tbody>");
-            for (var s : r.items()) {
-                html.append("<tr class=\"").append(s.found() ? "signal-found" : "signal-none").append("\"><td><b>")
-                        .append(h(s.label())).append("</b></td><td class=\"nowrap\">")
-                        .append(s.found() ? "있음 " + s.count() + h(s.unit()) : "없음")
-                        .append("</td><td class=\"nowrap\">").append(h(s.origins() == null ? "—" : s.origins()))
-                        .append("</td><td>").append(h(s.meaning())).append("</td></tr>");
+        html.append("<div class=\"signals\">");
+        var todo = c.remediation().actions().stream().limit(3).toList();
+        if (r.verdict() != null && !todo.isEmpty()) {
+            html.append("<h3>먼저 할 일</h3><ol class=\"todo\">");
+            for (var a : todo) {
+                html.append("<li><b>").append(h(a.title())).append("</b>")
+                        .append(a.impact() == null ? "" : "<small>" + h(a.impact()) + "</small>").append("</li>");
             }
-            html.append("</tbody></table>");
+            html.append("</ol>");
+        }
+        // 묶음을 모르는 예전 형식은 한 묶음으로 보여 준다
+        var groups = new java.util.LinkedHashMap<String, java.util.List<ReportChapter.Signal>>();
+        for (var s : r.items()) {
+            groups.computeIfAbsent(s.group() == null ? "" : s.group(), k -> new java.util.ArrayList<>()).add(s);
+        }
+        for (var entry : groups.entrySet()) {
+            String title = SIGNAL_GROUP.getOrDefault(entry.getKey(), "위험 신호");
+            var found = entry.getValue().stream().filter(ReportChapter.Signal::found).toList();
+            var none = entry.getValue().stream().filter(s -> !s.found()).map(ReportChapter.Signal::label).toList();
+            html.append("<h3>").append(h(title)).append(" <small>")
+                    .append(found.isEmpty() ? "신호 없음" : found.size() + "개 신호").append("</small></h3>");
+            if (!found.isEmpty()) {
+                html.append("<table><tbody>");
+                for (var s : found) {
+                    html.append("<tr class=\"signal-found\"><td><b>").append(h(s.label())).append("</b><small>")
+                            .append(h(s.meaning())).append("</small></td><td class=\"nowrap\"><b>").append(s.count())
+                            .append(h(s.unit())).append("</b>").append(s.origins() == null ? "" : "<small>" + h(s.origins()) + "</small>")
+                            .append("</td></tr>");
+                }
+                html.append("</tbody></table>");
+            }
+            if (!none.isEmpty()) {
+                html.append("<p class=\"signal-none\">없음: ").append(h(String.join(" · ", none))).append("</p>");
+            }
         }
         if (!r.attention().isEmpty()) {
-            html.append("<h3>먼저 볼 대상 <small>신호가 겹친 순</small></h3><ol class=\"attention\">");
+            html.append("<h3>먼저 볼 키 <small>이름·위치는 싣지 않습니다</small></h3><ol class=\"attention\">");
             for (var a : r.attention()) {
                 html.append("<li><b>").append(h(a.label())).append("</b><small>")
                         .append(h(String.join(" · ", a.reasons()))).append("</small></li>");
