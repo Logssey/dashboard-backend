@@ -91,4 +91,27 @@ class ReportHtmlReadableTest {
         int open = html.indexOf("<div class=\"keep-with-next\">");
         assertThat(html.indexOf("</section>", open)).isGreaterThan(html.indexOf("</div></div>", open));
     }
+
+    @Test
+    void 위험_신호와_먼저_볼_대상을_결론_아래에_이스케이프해서_보여준다() {
+        var base = content(ReportPart.SECRET, true, Map.of(), List.of(), List.of());
+        var signals = new ReportContent.RiskSignals(List.of(
+                new ReportChapter.Signal("검사에서 빠진 위치", true, 30, "곳", "운영 0 · 테스트 0 · 미분류 30", "<멈춤>"),
+                new ReportChapter.Signal("유효한 키가 지금도 있음", false, 0, "개 키", null, "교체하세요")),
+                List.of(new ReportChapter.Attention(1, "키 1 (AWS · <테스트>)", List.of("진짜 키 가능성", "검사에서 빠진 위치 2곳"))));
+        var withSignals = new ReportContent(base.name(), base.part(), base.periodFrom(), base.periodTo(), base.createdAt(),
+                base.createdBy(), base.overview(), base.vulnerabilities(), base.remediation(), base.priorities(),
+                base.appendix(), signals);
+        String html = html(withSignals);
+        assertThat(html).contains("위험 신호", "1개 신호 확인", "있음 30곳", "운영 0 · 테스트 0 · 미분류 30", "없음",
+                "먼저 볼 대상", "진짜 키 가능성 · 검사에서 빠진 위치 2곳");
+        assertThat(html).contains("&lt;멈춤&gt;", "키 1 (AWS · &lt;테스트&gt;)").doesNotContain("<멈춤>", "<테스트>");
+        assertThat(html.indexOf("먼저 읽는 결론")).isLessThan(html.indexOf("class=\"signals\""));
+    }
+
+    @Test
+    void 위험_신호가_없는_예전_리포트에는_신호_칸을_그리지_않는다() {
+        String html = html(content(ReportPart.SECRET, true, Map.of(), List.of(), List.of()));
+        assertThat(html).doesNotContain("class=\"signals\"").doesNotContain("먼저 볼 대상");
+    }
 }

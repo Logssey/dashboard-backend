@@ -13,11 +13,46 @@ import java.util.Map;
  * @param remediations 파트가 정한 조치 방안 (규칙 기반)
  * @param links        부록에 넣을 참고 링크 (규칙 문서, 조치 안내 등)
  * @param newInPeriod  보고 기간 안 신규 건수. 파트가 세지 않으면 null
+ * @param signals      건수만으로 드러나지 않는 위험 신호 (검사 사각지대 포함). 파트가 주지 않으면 빈 목록
+ * @param attention    신호가 겹쳐 먼저 볼 대상. 이름·위치 없이 종류·출처·이유만 담는다. 파트가 주지 않으면 빈 목록
  */
 public record ReportChapter(ReportPart part, OffsetDateTime dataAsOf, String headline, String unit, Metric keyMetric,
                             List<Item> scope, Map<String, Long> severityCounts, List<ReportFinding> findings,
                             List<Remediation> remediations, List<Link> links, List<String> criteria,
-                            Long newInPeriod, Long resolvedInPeriod, String note) {
+                            Long newInPeriod, Long resolvedInPeriod, String note,
+                            List<Signal> signals, List<Attention> attention) {
+
+    public ReportChapter {
+        signals = signals == null ? List.of() : List.copyOf(signals);
+        attention = attention == null ? List.of() : List.copyOf(attention);
+    }
+
+    /** 위험 신호를 주지 않는 파트용 (기존 형태) */
+    public ReportChapter(ReportPart part, OffsetDateTime dataAsOf, String headline, String unit, Metric keyMetric,
+                         List<Item> scope, Map<String, Long> severityCounts, List<ReportFinding> findings,
+                         List<Remediation> remediations, List<Link> links, List<String> criteria,
+                         Long newInPeriod, Long resolvedInPeriod, String note) {
+        this(part, dataAsOf, headline, unit, keyMetric, scope, severityCounts, findings, remediations, links, criteria,
+                newInPeriod, resolvedInPeriod, note, List.of(), List.of());
+    }
+
+    /**
+     * 위험 신호 한 줄. found 가 false 면 "없음"이지만, 확인할 데이터가 없다는 뜻일 수도 있어 meaning 으로 범위를 밝힌다.
+     *
+     * @param count   신호에 해당하는 수
+     * @param unit    count 의 단위 (예: "개 키", "곳", "개 연결")
+     * @param origins 출처별 수 (예: "운영 0 · 테스트 1 · 미분류 0"). 출처가 의미 없으면 null
+     * @param meaning 이 신호가 왜 중요한지, 무엇을 확인할지
+     */
+    public record Signal(String label, boolean found, long count, String unit, String origins, String meaning) {
+    }
+
+    /** 먼저 볼 대상 하나. label 은 "키 1 (AWS · 테스트)"처럼 식별 정보가 없는 이름이다 */
+    public record Attention(int rank, String label, List<String> reasons) {
+        public Attention {
+            reasons = reasons == null ? List.of() : List.copyOf(reasons);
+        }
+    }
 
     /** 장을 아직 제공하지 않는 파트. 각 파트가 ReportChapterProvider 를 구현하면 실제 값으로 바뀐다 */
     public static ReportChapter notConnected(ReportPart part) {

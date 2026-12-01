@@ -37,6 +37,7 @@ public final class ReportHtmlRenderer {
                 .append(".disclaimer .summary-note{font-size:10px;font-weight:400;line-height:1.65;color:#43516a}.disclaimer .summary-metric{font-size:11px;color:#4935a2}")
                 .append(".report-date{white-space:nowrap;overflow-wrap:normal}")
                 .append(".keep-with-next{break-inside:avoid;page-break-inside:avoid}h3{break-after:avoid;page-break-after:avoid}")
+                .append(".signals{margin-bottom:16px;break-inside:avoid}.signals h3 small{margin-left:6px;color:var(--muted);font-size:9px;font-weight:400}.signals .nowrap{white-space:nowrap}.signals .signal-found td:first-child{border-left:3px solid var(--crit)}.signals .signal-none{color:var(--muted)}.attention{margin:0;padding-left:18px;font-size:9px;line-height:1.6}.attention li{padding:3px 0}.attention small{display:block;color:var(--muted);font-size:8px}")
                 .append("@media print{table{font-size:9pt}.finding dd,.card p,.card ol,.plain{font-size:9pt}.limit-note,.limitations li{font-size:8.5pt}.status-strip span,.finding dt{font-size:8pt}}")
                 .append("</style></head><body>")
                 .append("<aside class=\"print-help\">브라우저 인쇄 메뉴에서 PDF로 저장할 수 있습니다.</aside><main class=\"report\">");
@@ -173,6 +174,7 @@ public final class ReportHtmlRenderer {
     private static void priorities(StringBuilder html, ReportContent c) {
         html.append("<section class=\"page\">").append(heading(1, "처리 우선순위", "기한 초과 → 위험도 → 오래된 순, 급한 것부터 5건"));
         summary(html, c);
+        riskSignals(html, c);
         if (c.priorities().isEmpty()) {
             String whenConnected = c.vulnerabilities().findings().isEmpty()
                     ? c.overview().dataAsOf() == null
@@ -193,6 +195,38 @@ public final class ReportHtmlRenderer {
                     .append(meta("담당", f.assignee())).append(meta("조치", f.action())).append("</dl></div>");
         }
         html.append("</section>");
+    }
+
+    /** 건수로 드러나지 않는 위험 신호와 먼저 볼 대상. 파트가 주지 않았거나 예전 리포트면 그리지 않는다. */
+    private static void riskSignals(StringBuilder html, ReportContent c) {
+        var r = c.riskSignals();
+        if (r == null || !c.overview().connected() || (r.items().isEmpty() && r.attention().isEmpty())) {
+            return;
+        }
+        long found = r.items().stream().filter(ReportChapter.Signal::found).count();
+        html.append("<div class=\"signals\"><h3>위험 신호 <small>")
+                .append(found == 0 ? "확인된 신호 없음 · 아래 범위도 함께 확인하세요" : found + "개 신호 확인 · 위에서부터 확인하세요")
+                .append("</small></h3>");
+        if (!r.items().isEmpty()) {
+            html.append("<table><thead><tr><th>신호</th><th>결과</th><th>출처별</th><th>의미</th></tr></thead><tbody>");
+            for (var s : r.items()) {
+                html.append("<tr class=\"").append(s.found() ? "signal-found" : "signal-none").append("\"><td><b>")
+                        .append(h(s.label())).append("</b></td><td class=\"nowrap\">")
+                        .append(s.found() ? "있음 " + s.count() + h(s.unit()) : "없음")
+                        .append("</td><td class=\"nowrap\">").append(h(s.origins() == null ? "—" : s.origins()))
+                        .append("</td><td>").append(h(s.meaning())).append("</td></tr>");
+            }
+            html.append("</tbody></table>");
+        }
+        if (!r.attention().isEmpty()) {
+            html.append("<h3>먼저 볼 대상 <small>신호가 겹친 순</small></h3><ol class=\"attention\">");
+            for (var a : r.attention()) {
+                html.append("<li><b>").append(h(a.label())).append("</b><small>")
+                        .append(h(String.join(" · ", a.reasons()))).append("</small></li>");
+            }
+            html.append("</ol>");
+        }
+        html.append("</div>");
     }
 
     /** 입력 스냅샷에 있는 값만 요약하고, 판단에 필요한 제한도 같은 곳에서 안내한다. */

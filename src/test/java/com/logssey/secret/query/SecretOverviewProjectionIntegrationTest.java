@@ -128,6 +128,29 @@ class SecretOverviewProjectionIntegrationTest {
     assertThat(chapter.findings()).hasSize(1);
     assertThat(chapter.dataAsOf().toInstant()).isEqualTo(expectedObserved.toInstant());
   }
+  @Test void secretReportSignalsSeeEveryOriginAndScanBlindSpotsWithoutNames() {
+    grantGlobal();
+    fixture(connection,scope,"PRODUCTION");
+    long unclassifiedConnection=connection();
+    long stoppedScope=scope(unclassifiedConnection,"UNCLASSIFIED");
+    fixture(unclassifiedConnection,stoppedScope,"UNCLASSIFIED");
+    // 검사 대상에서 빠진 저장소: 마지막 관측 상태로 멈춘다
+    jdbc.update("UPDATE secret_connection_scopes SET enabled=false WHERE scope_id=?",stoppedScope);
+    var access=new SecretAccessService(jdbc);
+    var signals=new com.logssey.secret.report.SecretReportSignals(new SecretLocationRepository(jdbc),jdbc,
+        new com.logssey.secret.connection.SecretCoverageService(jdbc,access));
+    var chapter=new SecretReportChapterProvider(access,projection,signals)
+        .chapter(OffsetDateTime.now().minusDays(1),OffsetDateTime.now().plusDays(1),"security");
+    assertThat(chapter.keyMetric().value()).isEqualTo(1);
+    var stopped=chapter.signals().stream().filter(x -> x.label().equals("검사에서 빠진 위치")).findFirst().orElseThrow();
+    assertThat(stopped.found()).isTrue();
+    assertThat(stopped.origins()).isEqualTo("운영 0 · 테스트 0 · 미분류 1");
+    var stale=chapter.signals().stream().filter(x -> x.label().equals("완전한 전체 검사가 오래됨")).findFirst().orElseThrow();
+    assertThat(stale.found()).isTrue();
+    assertThat(chapter.headline()).startsWith("운영 기준 조치 검토 1건").contains("위험 신호");
+    assertThat(chapter.attention()).isNotEmpty();
+    assertThat(chapter.attention().toString()).doesNotContain("private");
+  }
   @Test void testOnlyObservationCannotGenerateAProductionReport() {
     grantGlobal();
     long testConnection=connection();
