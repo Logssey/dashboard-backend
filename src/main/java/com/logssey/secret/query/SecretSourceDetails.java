@@ -75,10 +75,29 @@ public final class SecretSourceDetails {
         }catch(RuntimeException ignored) { }
         return "검사 대상 #"+scopeId;
     }
+    /**
+     * Commit read by the run that last saw occurrence {@code o}, only when that run read the same branch
+     * context the location is shown with. Use inside a query that aliases secret_occurrences as {@code o}.
+     */
+    public static final String OBSERVED_COMMIT_SQL="""
+            (SELECT rs.source_commit_sha FROM secret_run_scopes rs WHERE rs.run_id=o.last_seen_run_id
+              AND rs.scope_id=o.scope_id AND rs.snapshot_approved_ref=o.source_context_ref)""";
+
     public static Map<String,Object> describeObserved(String provider,String approvedRef,String contextRef,
                                                      String contextStatus,String sourceRef,String lineRef) {
+        return describeObserved(provider,approvedRef,contextRef,contextStatus,sourceRef,lineRef,null);
+    }
+
+    /**
+     * observedCommit is the commit the latest detecting scan actually read. When present the GitHub link is
+     * pinned to it, so the line number still points at the detected line after the branch moves on.
+     */
+    public static Map<String,Object> describeObserved(String provider,String approvedRef,String contextRef,
+                                                     String contextStatus,String sourceRef,String lineRef,
+                                                     String observedCommit) {
         var details=new java.util.LinkedHashMap<>(describe(provider,
-                "GITHUB".equals(provider)?contextRef:approvedRef,sourceRef,lineRef));
+                "GITHUB".equals(provider)?contextRef:approvedRef,sourceRef,lineRef,
+                "GITHUB".equals(provider)?observedCommit:null));
         if("GITHUB".equals(provider)) {
             var current=describe(provider,approvedRef,sourceRef,lineRef);
             if("AVAILABLE".equals(details.get("status"))
@@ -94,6 +113,15 @@ public final class SecretSourceDetails {
     }
 
     public static Map<String,Object> describe(String provider,String approvedRef,String sourceRef,String lineRef) {
+        return describe(provider,approvedRef,sourceRef,lineRef,null);
+    }
+
+    private static String commit(String value) {
+        return value!=null&&value.matches("[0-9a-f]{40}(?:[0-9a-f]{24})?")?value:null;
+    }
+
+    private static Map<String,Object> describe(String provider,String approvedRef,String sourceRef,String lineRef,
+                                               String observedCommit) {
         var unavailable=facts("status","UNAVAILABLE","label","발견 위치 확인 필요","reasonCode","SOURCE_COORDINATES_UNAVAILABLE");
         try {
             var uri=URI.create(approvedRef);
@@ -128,8 +156,10 @@ public final class SecretSourceDetails {
                 if(safePath==null||safeBranch==null||safeRepo==null)return unavailable;
                 String lines=lineRef!=null&&lineRef.matches("L[1-9][0-9]{0,8}(?:-L?[1-9][0-9]{0,8})?")?lineRef:null;
                 boolean redacted=!path.equals(safePath)||!branch.equals(safeBranch)||!(owner+"/"+repo).equals(safeRepo);
-                String link=redacted?null:"https://github.com/"+encode(owner)+"/"+encode(repo)+"/blob/"+encode(branch)+"/"+String.join("/",Arrays.stream(path.split("/")).map(SecretSourceDetails::encode).toList())+(lines==null?"":"#"+lines.replaceAll("-(?!L)","-L"));
-                return facts("status","AVAILABLE","kind","GITHUB_FILE","label",safeRepo+"/"+safePath,"repository",safeRepo,"branch",safeBranch,"path",safePath,"line",lines,"sourceUrl",link);
+                // A branch link shows whatever the file is now; the scanned commit shows the detected line.
+                String pinned=commit(observedCommit);
+                String link=redacted?null:"https://github.com/"+encode(owner)+"/"+encode(repo)+"/blob/"+(pinned!=null?pinned:encode(branch))+"/"+String.join("/",Arrays.stream(path.split("/")).map(SecretSourceDetails::encode).toList())+(lines==null?"":"#"+lines.replaceAll("-(?!L)","-L"));
+                return facts("status","AVAILABLE","kind","GITHUB_FILE","label",safeRepo+"/"+safePath,"repository",safeRepo,"branch",safeBranch,"path",safePath,"line",lines,"sourceUrl",link,"commit",pinned);
             }
             if("AWS".equals(provider)&&"aws".equals(uri.getScheme())&&uri.getHost()!=null&&uri.getHost().matches("[0-9]{12}")) {
                 String[] parts=uri.getRawPath().split("/",-1);

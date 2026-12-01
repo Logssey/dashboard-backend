@@ -424,7 +424,11 @@ public class SecretLocationWorkflow {
         return jdbc
                 .query(
                         """
-                        SELECT s.approved_ref,o.source_object_ref,o.location_key,o.source_context_ref,o.source_context_status
+                        SELECT s.approved_ref,o.source_object_ref,o.location_key,o.source_context_ref,o.source_context_status,
+                        """
+                                + com.logssey.secret.query.SecretSourceDetails.OBSERVED_COMMIT_SQL
+                                + """
+                         AS observed_commit
                         FROM secret_occurrences o JOIN secret_connection_scopes s USING(scope_id)
                         WHERE o.occurrence_id=? AND o.connection_id=?
                         """,
@@ -435,7 +439,8 @@ public class SecretLocationWorkflow {
                                         rs.getString(4),
                                         rs.getString(5),
                                         rs.getString(2),
-                                        rs.getString(3)),
+                                        rs.getString(3),
+                                        rs.getString(6)),
                         num(authorizedLocation, "occurrence_id"),
                         num(authorizedLocation, "connection_id"))
                 .stream()
