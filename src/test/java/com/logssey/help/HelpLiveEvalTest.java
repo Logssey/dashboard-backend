@@ -231,7 +231,10 @@ class HelpLiveEvalTest {
                     new ChatRequest("침해사고가 났을 때 무엇부터 확인해야 해요?", "요약", List.of(), HelpChecklist.MODE, signals));
             if (outcome.notTested()) untested++;
             else if ("CARDS".equals(outcome.code())) cards++;
-            labels.add(outcome.label() + (outcome.detail() == null ? "" : "(" + outcome.detail() + ")"));
+            // Card count after merging (design doc 18.17): one "N. title (screen)" line per shown card.
+            long shownCards = outcome.shown().lines().filter(line -> line.matches("^\\d+\\. .*")).count();
+            labels.add(outcome.label() + (outcome.detail() == null ? "" : "(" + outcome.detail() + ")")
+                    + ("CARDS".equals(outcome.code()) ? " " + shownCards + "장" : ""));
             if ("FALLBACK".equals(outcome.code())) raws.append("\n### 회차 ").append(run + 1).append(" (").append(outcome.detail())
                     .append(")\n\n```json\n").append(outcome.raw()).append("\n```\n");
         }

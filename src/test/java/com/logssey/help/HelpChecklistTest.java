@@ -197,9 +197,12 @@ class HelpChecklistTest {
                 card("VULN_SCANS", "새 검사", 9), card("SECRET_CASES", "대응 건 기록", 10), card("OUTSIDE", "담당 부서 확인", 10)));
         var result = parse(modelReply(answer(split)));
         assertThat(result.fallback()).as(String.valueOf(result.reasonCode())).isFalse();
-        assertThat(result.cards()).hasSize(14);
+        // 8 on COMPLIANCE and IAC fold into one card (18.17); 5, 8 and 10 keep their OUTSIDE card.
+        assertThat(result.cards()).hasSize(13);
         assertThat(result.cards().get(5).titles()).containsExactly("5. 이미 뚫렸나");
         assertThat(result.cards().get(5).screen()).isEqualTo("OUTSIDE");
+        assertThat(result.cards().get(8).screen()).isEqualTo("COMPLIANCE");
+        assertThat(result.cards().get(8).focus()).isEqualTo("새 점검 / 코드 밖 설정 변경");
         assertThat(result.sources()).hasSize(10);
 
         var merged = validCards();
@@ -221,10 +224,58 @@ class HelpChecklistTest {
         // The continued check must still be served by its screen (check 5 is not on COMPLIANCE).
         assertThat(parseWith(cards -> cards.add(5, card("COMPLIANCE", "5번 이어서", 5))).reasonCode())
                 .isEqualTo("CHECKLIST_INVALID_FORMAT:SCREEN_NOT_ALLOWED");
-        // More than MAX_CARDS cards.
+        // More than MAX_MODEL_CARDS cards.
         assertThat(parseWith(cards -> {
-            for (int i = 0; i < HelpChecklist.MAX_CARDS; i++) cards.add(card("OUTSIDE", "더", 10));
+            for (int i = 0; i < HelpChecklist.MAX_MODEL_CARDS; i++) cards.add(card("OUTSIDE", "더", 10));
         }).reasonCode()).isEqualTo("CHECKLIST_INVALID_FORMAT:CARD_COUNT");
+    }
+
+    /**
+     * Design doc 18.17: the live site got exactly 20 cards (nine checks split over two or three screens), one card
+     * away from falling back. Splits over Logssey screens now fold into one card; only an OUTSIDE card stays apart.
+     */
+    @Test
+    void liveTwentyCardReplyFoldsToOneLogsseyAndOneOutsideCardPerCheck() {
+        var live = new ArrayList<>(List.of(
+                card("VULN_FINDINGS", "a1", 1), card("VULN_FINDINGS", "a2", 2),
+                card("VULN_WORKLOADS", "a3", 3), card("VULN_SCANS", "b3", 3),
+                card("VULN_FINDINGS", "a4", 4), card("IAC", "b4", 4),
+                card("RUNTIME", "a5", 5), card("OUTSIDE", "b5", 5),
+                card("OUTSIDE", "a6", 6), card("IAC", "b6", 6),
+                card("SECRET_FINDINGS", "a7", 7), card("SECRET_CASES", "b7", 7), card("IAC", "c7", 7),
+                card("COMPLIANCE", "a8", 8), card("IAC", "b8", 8), card("OUTSIDE", "c8", 8),
+                card("VULN_FINDINGS", "a9", 9), card("VULN_SCANS", "b9", 9),
+                card("VULN_FINDINGS", "a10", 10), card("COMPLIANCE", "b10", 10)));
+        var result = parse(modelReply(answer(live)));
+        assertThat(result.fallback()).as(String.valueOf(result.reasonCode())).isFalse();
+        var cards = result.cards();
+        assertThat(cards).hasSize(13).hasSizeLessThanOrEqualTo(HelpChecklist.MAX_CARDS);
+        assertThat(cards.stream().map(c -> c.checks().get(0) + ":" + c.screen() + ":" + c.focus()).toList()).containsExactly(
+                "1:VULN_FINDINGS:a1", "2:VULN_FINDINGS:a2", "3:VULN_WORKLOADS:a3 / b3", "4:VULN_FINDINGS:a4 / b4",
+                "5:RUNTIME:a5", "5:OUTSIDE:b5", "6:OUTSIDE:a6", "6:IAC:b6", "7:SECRET_FINDINGS:a7 / b7 / c7",
+                "8:COMPLIANCE:a8 / b8", "8:OUTSIDE:c8", "9:VULN_FINDINGS:a9 / b9", "10:VULN_FINDINGS:a10 / b10");
+        assertThat(result.sources()).hasSize(10);
+    }
+
+    /** However the model splits, a check never shows more than one Logssey card and one OUTSIDE card. */
+    @Test
+    void mergedCardsNeverExceedTheShownLimit() {
+        var worst = new ArrayList<Map<String, Object>>();
+        String[][] screens = {{"VULN_FINDINGS"}, {"VULN_FINDINGS", "VULN_SUMMARY"}, {"VULN_WORKLOADS", "VULN_SCANS"},
+                {"VULN_FINDINGS", "IAC"}, {"RUNTIME", "OUTSIDE"}, {"IAC", "OUTSIDE"}, {"SECRET_FINDINGS", "SECRET_CASES", "IAC"},
+                {"COMPLIANCE", "IAC", "OUTSIDE"}, {"VULN_FINDINGS", "VULN_SCANS"}, {"VULN_FINDINGS", "SECRET_CASES", "COMPLIANCE", "OUTSIDE"}};
+        for (int check = 1; check <= 10; check++) {
+            for (String screen : screens[check - 1]) worst.add(card(screen, "f", check));
+        }
+        var result = parse(modelReply(answer(worst)));
+        assertThat(result.fallback()).as(String.valueOf(result.reasonCode())).isFalse();
+        assertThat(result.cards()).hasSizeLessThanOrEqualTo(HelpChecklist.MAX_CARDS);
+        for (int check = 1; check <= 10; check++) {
+            int n = check;
+            var forCheck = result.cards().stream().filter(c -> c.checks().contains(n)).toList();
+            assertThat(forCheck.stream().filter(c -> !c.screen().equals("OUTSIDE")).count()).as("check " + n).isLessThanOrEqualTo(1);
+            assertThat(forCheck.stream().filter(c -> c.screen().equals("OUTSIDE")).count()).as("check " + n).isLessThanOrEqualTo(1);
+        }
     }
 
     /** Design doc 18.8.1: valid cards always come back as cards, ending with the fixed closing sentence. */

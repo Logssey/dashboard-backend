@@ -24,10 +24,15 @@ final class HelpChecklist {
     static final String MODE = "checklist";
     static final int CHECK_COUNT = 10;
     /**
-     * One card per check is the usual shape, but a check may continue on the next card at another screen
-     * (for example check 5 on RUNTIME, then on OUTSIDE). Live runs showed half of the replies did this.
+     * Cards shown at most: after merging, a check has one Logssey-screen card and at most one OUTSIDE card
+     * (design doc 18.17). Same limit as the frontend HELP_MAX_CARDS.
      */
     static final int MAX_CARDS = 20;
+    /**
+     * Cards accepted from the model before merging. The model still splits checks over screens now and then
+     * (a live reply used all 20), so a longer reply is merged instead of falling back to text.
+     */
+    static final int MAX_MODEL_CARDS = 30;
     static final int MAX_FOCUS_CHARS = 120;
     static final String OUTSIDE = "OUTSIDE";
     static final String CLOSING = "화면에서 직접 확인해 주세요. 저는 실제 탐지 결과를 볼 수 없어요.";
@@ -61,8 +66,9 @@ final class HelpChecklist {
             Reply only with JSON matching the given schema. Never write HTML, Markdown, URLs or paths.
             Cover all ten numbered checks of the playbook in ascending order. You may put neighbouring checks
             in one card only when they use the same screen; never drop a check.
-            When one check needs two places (a Logssey screen and work outside Logssey, or two screens), you may
-            continue that check in the very next card with a different screen. Use at most 20 cards.
+            Use one card per check. Do not split a check over two Logssey screens: choose the main screen and
+            name the other screen inside focus. Only when part of a check is done outside Logssey, you may add
+            one OUTSIDE card for that check right after its Logssey card. Aim for 10 to 14 cards.
             For each card choose the one screen key where the playbook says to look for those checks;
             use OUTSIDE when that part of the check happens outside Logssey.
             Screen keys and the checks they may serve:
@@ -180,7 +186,7 @@ final class HelpChecklist {
         if (root == null || !root.isObject() || root.size() != 1 || !root.path("cards").isArray()) return Checked.failed("ROOT_SHAPE");
 
         JsonNode items = root.path("cards");
-        if (items.isEmpty() || items.size() > MAX_CARDS) return Checked.failed("CARD_COUNT");
+        if (items.isEmpty() || items.size() > MAX_MODEL_CARDS) return Checked.failed("CARD_COUNT");
         var cards = new ArrayList<Card>();
         int expected = 1;
         // Screens already used for the last check, so a continuation card must go to a new screen.
@@ -220,7 +226,38 @@ final class HelpChecklist {
                     || !HelpAnswerFilter.safe(focus)) return Checked.failed("FOCUS_INVALID");
             cards.add(new Card(List.copyOf(numbers), List.copyOf(cardTitles), screen.asText(), focus));
         }
-        return expected == CHECK_COUNT + 1 ? new Checked(List.copyOf(cards), null) : Checked.failed("CHECKS_MISSING");
+        return expected == CHECK_COUNT + 1 ? new Checked(merged(cards), null) : Checked.failed("CHECKS_MISSING");
+    }
+
+    /**
+     * Design doc 18.17: a card that only continues the previous check is folded into the earlier card of that check
+     * on the same side (Logssey screen or OUTSIDE). So each check shows at most one Logssey card and one OUTSIDE card,
+     * and never more than MAX_CARDS cards. The folded focus keeps both texts; the first card's screen stays.
+     */
+    static List<Card> merged(List<Card> cards) {
+        var out = new ArrayList<Card>();
+        for (Card card : cards) {
+            int target = card.checks().size() == 1 ? sameSide(out, card) : -1;
+            if (target < 0) {
+                out.add(card);
+                continue;
+            }
+            Card into = out.get(target);
+            out.set(target, new Card(into.checks(), into.titles(), into.screen(), into.focus() + " / " + card.focus()));
+        }
+        return List.copyOf(out);
+    }
+
+    /** Index of an earlier card that ends with the same single check on the same side, or -1. */
+    private static int sameSide(List<Card> out, Card card) {
+        int check = card.checks().get(0);
+        boolean outside = OUTSIDE.equals(card.screen());
+        for (int i = out.size() - 1; i >= 0; i--) {
+            Card earlier = out.get(i);
+            if (earlier.checks().get(earlier.checks().size() - 1) != check) return -1;
+            if (OUTSIDE.equals(earlier.screen()) == outside) return i;
+        }
+        return -1;
     }
 
     /** "1. 무엇이 터졌나" by check number, read from the playbook headings. */
