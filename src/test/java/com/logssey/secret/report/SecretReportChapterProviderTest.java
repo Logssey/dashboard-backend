@@ -123,4 +123,21 @@ class SecretReportChapterProviderTest {
         assertThat(html).contains("기한 초과 0건 · 7일 안 1건 · 기한 미지정 1건")
                 .contains("기한 초과와 7일 안은 기한이 있는 항목만 계산");
     }
+
+    @Test void 마지막_관측은_한국시간으로_표시하고_영건_안내는_대상이_없을_때만_싣는다() {
+        overview.result = new SecretOverviewProjection.Result("AVAILABLE", false,
+                List.of(item(1, "OPEN", "HIGH", "ASSESSED")), OBSERVED);
+        var withCases = provider.chapter(from, to, "admin");
+        assertThat(withCases.scope()).anySatisfy(i -> {
+            assertThat(i.label()).isEqualTo("마지막 관측");
+            assertThat(i.value()).isEqualTo("2026-11-01 09:00 KST");
+        });
+        assertThat(withCases.note()).isNull();
+
+        overview.result = new SecretOverviewProjection.Result("AVAILABLE", false,
+                List.of(item(2, "OPEN", null, "NOT_APPLICABLE")), OBSERVED);
+        var empty = provider.chapter(from, to, "admin");
+        assertThat(empty.findings()).isEmpty();
+        assertThat(empty.note()).startsWith("0건이어도");
+    }
 }

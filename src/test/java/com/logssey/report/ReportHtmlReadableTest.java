@@ -82,4 +82,13 @@ class ReportHtmlReadableTest {
         assertThat(html).contains("데이터 기준 시각이 없어 수집 여부와 점검 범위를 확인해야 합니다.")
                 .doesNotContain("열린 취약점이 없습니다.", "비밀값·계정 ID·내부 식별자는 싣지 않음", "24시간 넘게 갱신");
     }
+
+    @Test
+    void AI_조치_계획_제목은_내용과_함께_묶여_쪽_끝에_홀로_남지_않는다() {
+        String html = html(content(ReportPart.VULNERABILITY, true, Map.of(), List.of(), List.of()));
+        assertThat(html).contains(".keep-with-next{break-inside:avoid;page-break-inside:avoid}")
+                .contains("<div class=\"keep-with-next\"><h3>AI 전체 조치 계획</h3><div class=\"empty\">");
+        int open = html.indexOf("<div class=\"keep-with-next\">");
+        assertThat(html.indexOf("</section>", open)).isGreaterThan(html.indexOf("</div></div>", open));
+    }
 }

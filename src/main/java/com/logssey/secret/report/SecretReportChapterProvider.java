@@ -9,7 +9,9 @@ import com.logssey.report.ReportPart;
 import com.logssey.secret.access.SecretAccessService;
 import com.logssey.secret.query.SecretOverviewProjection;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -23,6 +25,8 @@ import org.springframework.stereotype.Component;
 public class SecretReportChapterProvider implements ReportChapterProvider {
     private static final Set<String> SEVERITIES = Set.of("CRITICAL", "HIGH", "MEDIUM", "LOW");
     private static final String ACTION = "노출 의심 시크릿 검토 및 교체";
+    private static final DateTimeFormatter OBSERVED_AT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'KST'")
+            .withZone(ZoneId.of("Asia/Seoul"));
     private final SecretAccessService access;
     private final SecretOverviewProjection overview;
 
@@ -74,7 +78,7 @@ public class SecretReportChapterProvider implements ReportChapterProvider {
                 "현재 조회된 시크릿 케이스 중 열린 조치 대상",
                 new ReportChapter.Metric("조치 검토 대상", findings.size()),
                 List.of(new ReportChapter.Item("조회 범위", "전체 SECURITY 권한에 보이는 운영(PRODUCTION) 시크릿 케이스"),
-                        new ReportChapter.Item("마지막 관측", result.lastObservedAt().toString()),
+                        new ReportChapter.Item("마지막 관측", OBSERVED_AT.format(result.lastObservedAt())),
                         new ReportChapter.Item("현재 열린 케이스 중 기간 내 생성", inPeriod + "건"),
                         new ReportChapter.Item("주의", "관측 시각은 전체 검사의 성공·완료를 보장하지 않습니다.")),
                 counts, findings, actions, List.of(new ReportChapter.Link("시크릿 화면", "/secrets")),
@@ -84,6 +88,9 @@ public class SecretReportChapterProvider implements ReportChapterProvider {
                         "시크릿 값·이름·경로·계정 및 내부 식별자는 싣지 않습니다.",
                         "동일 위험도는 케이스 생성이 오래된 순서입니다. 생성 시각은 최초 발견일과 다를 수 있어 발견일이나 기한으로 쓰지 않습니다.",
                         "기간 내 신규는 현재 열린 케이스 중 기간 내 생성된 수이며, 해결 건수는 제공하지 않습니다."),
-                null, null, "0건이어도 전체 검사 완료 또는 안전을 보장하지 않습니다. 최신 검사 범위를 시크릿 화면에서 확인하세요.");
+                // 0건 안내는 실제로 조치 대상이 없을 때만 보여 준다.
+                null, null, findings.isEmpty()
+                        ? "0건이어도 전체 검사 완료 또는 안전을 보장하지 않습니다. 최신 검사 범위를 시크릿 화면에서 확인하세요."
+                        : null);
     }
 }

@@ -36,6 +36,7 @@ public final class ReportHtmlRenderer {
                 .append("<title>").append(h(c.name())).append("</title><style>").append(STYLES)
                 .append(".disclaimer .summary-note{font-size:10px;font-weight:400;line-height:1.65;color:#43516a}.disclaimer .summary-metric{font-size:11px;color:#4935a2}")
                 .append(".report-date{white-space:nowrap;overflow-wrap:normal}")
+                .append(".keep-with-next{break-inside:avoid;page-break-inside:avoid}h3{break-after:avoid;page-break-after:avoid}")
                 .append("@media print{table{font-size:9pt}.finding dd,.card p,.card ol,.plain{font-size:9pt}.limit-note,.limitations li{font-size:8.5pt}.status-strip span,.finding dt{font-size:8pt}}")
                 .append("</style></head><body>")
                 .append("<aside class=\"print-help\">브라우저 인쇄 메뉴에서 PDF로 저장할 수 있습니다.</aside><main class=\"report\">");
@@ -135,7 +136,8 @@ public final class ReportHtmlRenderer {
             html.append("<p class=\"limit-note\">위 영향은 리포트의 예상입니다. 변경 전 영향을 검토하고 적용 후 다시 점검하세요.</p>");
         }
         var ai = r.advice();
-        html.append("<h3>AI 전체 조치 계획</h3>");
+        // 제목만 쪽 끝에 남지 않도록 제목과 첫 내용을 함께 묶는다.
+        html.append("<div class=\"keep-with-next\"><h3>AI 전체 조치 계획</h3>");
         if (ai.request() != null) {
             html.append("<p class=\"limit-note\">요청 내용: ").append(h(ai.request())).append("</p>");
         }
@@ -144,12 +146,12 @@ public final class ReportHtmlRenderer {
             advice(html, ai);
             html.append("</div>");
             html.append("<p class=\"limit-note\">").append(h(ai.model())).append(" · ").append(time(ai.generatedAt()))
-                    .append(" · AI 추천은 참고용입니다. 적용 전에 담당자가 확인하세요.</p>");
+                    .append(" · AI 추천은 참고용입니다. 적용 전에 담당자가 확인하세요.</p></div>");
         } else {
             html.append("<div class=\"empty\">")
                     .append(ReportAdvice.DISABLED.equals(ai.status()) ? "AI 추천이 꺼져 있어 규칙에 따른 조치만 실었습니다."
                             : "AI 추천을 받지 못했습니다 (" + h(ai.reason()) + "). 규칙에 따른 조치를 참고하세요.")
-                    .append("</div>");
+                    .append("</div></div>");
         }
         html.append("</section>");
     }
