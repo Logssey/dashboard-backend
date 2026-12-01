@@ -12,7 +12,20 @@ import java.util.Map;
 public record ReportContent(String name, ReportPart part, LocalDate periodFrom, LocalDate periodTo,
                             OffsetDateTime createdAt, String createdBy, Overview overview,
                             Vulnerabilities vulnerabilities, Remediation remediation, List<Priority> priorities,
-                            Appendix appendix) {
+                            Appendix appendix, RiskSignals riskSignals) {
+
+    /** 위험 신호가 없는 리포트 (기존 형태). 이 값이 없는 예전 리포트도 riskSignals 가 null 로 읽힌다 */
+    public ReportContent(String name, ReportPart part, LocalDate periodFrom, LocalDate periodTo,
+                         OffsetDateTime createdAt, String createdBy, Overview overview,
+                         Vulnerabilities vulnerabilities, Remediation remediation, List<Priority> priorities,
+                         Appendix appendix) {
+        this(name, part, periodFrom, periodTo, createdAt, createdBy, overview, vulnerabilities, remediation, priorities,
+                appendix, null);
+    }
+
+    /** 먼저 읽는 결론 아래에 보이는 위험 신호와 먼저 볼 대상. 파트가 주지 않으면 리포트에 null 로 남는다 */
+    public record RiskSignals(List<ReportChapter.Signal> items, List<ReportChapter.Attention> attention) {
+    }
 
     /** 표지와 머리에 쓰는 값. connected 가 false 면 파트 데이터가 아직 연결되지 않은 리포트다 (빈칸은 0건이 아님) */
     public record Overview(boolean connected, OffsetDateTime dataAsOf, boolean stale, String headline,

@@ -56,7 +56,9 @@ public final class ReportComposer {
                 new ReportContent.Vulnerabilities(chapter.unit(), counts, overdue, soon, byDefault, sorted(findings)),
                 new ReportContent.Remediation(actions(chapter.remediations(), findings), advice),
                 priorities(findings, now),
-                new ReportContent.Appendix(chapter.scope(), chapter.criteria(), chapter.links()));
+                new ReportContent.Appendix(chapter.scope(), chapter.criteria(), chapter.links()),
+                chapter.signals().isEmpty() && chapter.attention().isEmpty() ? null
+                        : new ReportContent.RiskSignals(chapter.signals(), chapter.attention()));
     }
 
     /** 조치마다 해결되는 취약점을 묶고, 많이 해결하는 조치부터 번호를 붙인다 (같으면 파트가 준 순서) */
