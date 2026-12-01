@@ -34,6 +34,18 @@ class HelpGuideNamesTest {
                 .containsEntry("RUNTIME", "보안 점검 > 런타임 보안");
     }
 
+    /**
+     * The signal names reach the model, which repeats them in answers and cards (a live card said "스캔하지 않은 …").
+     * The screens now say 검사 and 코드 밖 설정 변경, so the signal names do too.
+     */
+    @Test
+    void signalNamesUseTheScreenWords() {
+        String names = String.join("\n", HelpSignals.LABELS.values());
+        assertThat(names).doesNotContain(OLD_NAMES).doesNotContain("스캔", "드리프트");
+        assertThat(HelpSignals.LABELS).containsEntry("unscanned", "검사하지 않은 실행 중 워크로드")
+                .containsEntry("drifts", "코드 밖 설정 변경(코드와 다르게 바뀐 설정)");
+    }
+
     @Test
     void startGuideListsTheCurrentSidebar() {
         String start = new HelpDocumentLibrary().documents().stream().filter(doc -> doc.file().equals("01-start.md"))
