@@ -93,20 +93,49 @@ class ReportHtmlReadableTest {
     }
 
     @Test
-    void 위험_신호와_먼저_볼_대상을_결론_아래에_이스케이프해서_보여준다() {
+    void 결론을_숫자보다_먼저_보여주고_신호를_묶음별로_있음만_자세히_그린다() {
         var base = content(ReportPart.SECRET, true, Map.of(), List.of(), List.of());
         var signals = new ReportContent.RiskSignals(List.of(
-                new ReportChapter.Signal("검사에서 빠진 위치", true, 30, "곳", "운영 0 · 테스트 0 · 미분류 30", "<멈춤>"),
-                new ReportChapter.Signal("유효한 키가 지금도 있음", false, 0, "개 키", null, "교체하세요")),
-                List.of(new ReportChapter.Attention(1, "키 1 (AWS · <테스트>)", List.of("진짜 키 가능성", "검사에서 빠진 위치 2곳"))));
+                new ReportChapter.Signal(ReportChapter.KEY_RISK, "진짜일 수 있는 테스트 키", true, 1, "개 키", "테스트 1", "<의미>"),
+                new ReportChapter.Signal(ReportChapter.KEY_RISK, "유효한 키가 지금도 있음", false, 0, "개 키", null, "교체"),
+                new ReportChapter.Signal(ReportChapter.COVERAGE, "검사가 멈춘 위치", true, 30, "곳", "미분류 30", "멈춤")),
+                List.of(new ReportChapter.Attention(1, "키 1 (AWS · <테스트>)", List.of("진짜일 수 있는 테스트 키"))),
+                new ReportChapter.Verdict("WARNING", "진짜일 수 있는 테스트 키가 1개 있어요", "검사가 불완전해요"));
+        var remediation = new ReportContent.Remediation(List.of(
+                new ReportContent.Action(1, "진짜일 수 있는 테스트 키 다시 검토", "확인하세요", "키 1개 (테스트 1)", "/secrets", List.of()),
+                new ReportContent.Action(2, "검사가 멈춘 대상 다시 검사하기", "다시 넣으세요", "멈춘 키 29개", "/secrets/connections", List.of())),
+                base.remediation().advice());
         var withSignals = new ReportContent(base.name(), base.part(), base.periodFrom(), base.periodTo(), base.createdAt(),
-                base.createdBy(), base.overview(), base.vulnerabilities(), base.remediation(), base.priorities(),
+                base.createdBy(), base.overview(), base.vulnerabilities(), remediation, base.priorities(),
                 base.appendix(), signals);
         String html = html(withSignals);
-        assertThat(html).contains("위험 신호", "1개 신호 확인", "있음 30곳", "운영 0 · 테스트 0 · 미분류 30", "없음",
-                "먼저 볼 대상", "진짜 키 가능성 · 검사에서 빠진 위치 2곳");
-        assertThat(html).contains("&lt;멈춤&gt;", "키 1 (AWS · &lt;테스트&gt;)").doesNotContain("<멈춤>", "<테스트>");
-        assertThat(html.indexOf("먼저 읽는 결론")).isLessThan(html.indexOf("class=\"signals\""));
+        assertThat(html).contains("class=\"verdict warning\"", "진짜일 수 있는 테스트 키가 1개 있어요",
+                "먼저 할 일", "검사가 멈춘 대상 다시 검사하기", "멈춘 키 29개",
+                "키가 위험한가", "검사 결과를 믿을 수 있나", "1개 신호", "30곳", "미분류 30",
+                "없음: 유효한 키가 지금도 있음", "먼저 볼 키");
+        assertThat(html).contains("&lt;의미&gt;", "키 1 (AWS · &lt;테스트&gt;)").doesNotContain("<의미>", "<테스트>");
+        // 결론 → 운영 기준 집계(숫자) → 신호 순서. "결론"이 두 번 나오지 않는다
+        assertThat(html.indexOf("class=\"verdict")).isLessThan(html.indexOf("운영 기준 집계"));
+        assertThat(html.indexOf("운영 기준 집계")).isLessThan(html.indexOf("class=\"signals\""));
+        assertThat(html).doesNotContain("먼저 읽는 결론");
+        // 1 처리 우선순위가 비어도 "열린 항목이 없다"고만 끝내지 않고 위의 할 일로 안내한다
+        int priorities = html.indexOf("처리 우선순위</h2>"), vulnerabilities = html.indexOf("발견된 취약점</h2>");
+        String section1 = html.substring(priorities, vulnerabilities);
+        assertThat(section1).contains("위의 결론과 먼저 할 일부터 확인하세요").doesNotContain("리포트에 열린 항목이 없습니다");
+        // 관련 항목이 없는 조치에 "관련 항목 0건"을 적지 않는다
+        assertThat(html).doesNotContain("관련 항목 0건");
+    }
+
+    @Test
+    void 묶음과_결론이_없는_이전_형식_신호도_그린다() {
+        var base = content(ReportPart.SECRET, true, Map.of(), List.of(), List.of());
+        var old = new ReportContent(base.name(), base.part(), base.periodFrom(), base.periodTo(), base.createdAt(),
+                base.createdBy(), base.overview(), base.vulnerabilities(), base.remediation(), base.priorities(),
+                base.appendix(), new ReportContent.RiskSignals(List.of(
+                        new ReportChapter.Signal(null, "검사에서 빠진 위치", true, 30, "곳", "운영 0 · 테스트 0 · 미분류 30", "m")),
+                        List.of(), null));
+        String html = html(old);
+        assertThat(html).contains("위험 신호", "검사에서 빠진 위치", "30곳").doesNotContain("class=\"verdict");
     }
 
     @Test

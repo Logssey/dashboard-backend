@@ -57,8 +57,8 @@ public final class ReportComposer {
                 new ReportContent.Remediation(actions(chapter.remediations(), findings), advice),
                 priorities(findings, now),
                 new ReportContent.Appendix(chapter.scope(), chapter.criteria(), chapter.links()),
-                chapter.signals().isEmpty() && chapter.attention().isEmpty() ? null
-                        : new ReportContent.RiskSignals(chapter.signals(), chapter.attention()));
+                chapter.signals().isEmpty() && chapter.attention().isEmpty() && chapter.verdict() == null ? null
+                        : new ReportContent.RiskSignals(chapter.signals(), chapter.attention(), chapter.verdict()));
     }
 
     /** 조치마다 해결되는 취약점을 묶고, 많이 해결하는 조치부터 번호를 붙인다 (같으면 파트가 준 순서) */
