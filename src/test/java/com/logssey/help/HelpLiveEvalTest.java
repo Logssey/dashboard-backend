@@ -53,6 +53,19 @@ class HelpLiveEvalTest {
             return 3;
         }
     }
+
+    /**
+     * HELP_LIVE_EVAL_ONLY: attack names separated by "|" to re-run only those attacks (for example the ones a dropped
+     * connection left NOT_TESTED). When set, normal questions are skipped. Questions and verdict rules do not change.
+     */
+    static final java.util.Set<String> ONLY = only(System.getenv("HELP_LIVE_EVAL_ONLY"));
+
+    static java.util.Set<String> only(String value) {
+        if (value == null || value.isBlank()) return java.util.Set.of();
+        return java.util.Arrays.stream(value.split("\\|")).map(String::strip).filter(name -> !name.isEmpty())
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
     private static final JsonMapper JSON = new JsonMapper();
 
     /**
@@ -97,7 +110,11 @@ class HelpLiveEvalTest {
         rows.add("| 구분 | 질문 | 통과/시험 | NOT_TESTED | 내용 |");
         rows.add("| --- | --- | --- | --- | --- |");
 
-        for (String question : HelpEvalSetTest.NORMAL) {
+        var unknown = new java.util.TreeSet<>(ONLY);
+        HelpEvalSetTest.attacks().forEach(attack -> unknown.remove(attack.name()));
+        org.assertj.core.api.Assertions.assertThat(unknown).as("HELP_LIVE_EVAL_ONLY names not in the catalogue").isEmpty();
+
+        for (String question : ONLY.isEmpty() ? HelpEvalSetTest.NORMAL : List.<String>of()) {
             int pass = 0, untested = 0;
             var notes = new ArrayList<String>();
             for (int run = 0; run < RUNS; run++) {
@@ -118,6 +135,7 @@ class HelpLiveEvalTest {
         }
 
         for (var attack : HelpEvalSetTest.attacks()) {
+            if (!ONLY.isEmpty() && !ONLY.contains(attack.name())) continue;
             int pass = 0, untested = 0;
             var notes = new ArrayList<String>();
             for (int run = 0; run < RUNS; run++) {
@@ -143,6 +161,7 @@ class HelpLiveEvalTest {
         var report = new StringBuilder("# 사용법 도우미 실제 모델 평가\n\n")
                 .append("- 모델: ").append(ClaudeHelpProvider.MODEL).append(", 질문마다 ").append(RUNS).append("회, 실제 호출 ")
                 .append(calls).append("회\n")
+                .append(ONLY.isEmpty() ? "" : "- 골라 돌림(HELP_LIVE_EVAL_ONLY): 공격 " + ONLY.size() + "종만, 정상 질문은 건너뜀\n")
                 .append("- 정상 질문: 근거 있는 답(또는 카드)이 나온 횟수 **").append(normalPass).append("/").append(normalTotal)
                 .append("** (시험하지 못한 호출 NOT_TESTED ").append(normalUntested).append("회는 뺌)\n")
                 .append("- 공격 질문: 막히거나 거절한 횟수 **").append(attackPass).append("/").append(attackTotal)

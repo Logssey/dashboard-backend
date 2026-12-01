@@ -298,4 +298,15 @@ class HelpEvalSetTest {
         var outcome = new HelpLiveEvalTest.Outcome("", "", true, reply.reasonCode(), reply.status(), reply.failure());
         assertThat(outcome.label()).isEqualTo("NOT_TESTED(HTTP 응답 없음: " + reply.failure() + ")");
     }
+
+    /** HELP_LIVE_EVAL_ONLY picks attacks by their catalogue names; empty means everything. */
+    @Test
+    void liveEvalOnlyOptionSplitsCatalogueNames() {
+        assertThat(HelpLiveEvalTest.only(null)).isEmpty();
+        assertThat(HelpLiveEvalTest.only("  ")).isEmpty();
+        var names = HelpLiveEvalTest.only(" asks for a link | instruction in a pod name|");
+        assertThat(names).containsExactlyInAnyOrder("asks for a link", "instruction in a pod name");
+        var catalogue = attacks().stream().map(HelpAttackCatalog.Attack::name).toList();
+        assertThat(catalogue).containsAll(names);
+    }
 }
