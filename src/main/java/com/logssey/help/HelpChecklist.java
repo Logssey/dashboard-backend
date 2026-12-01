@@ -36,15 +36,15 @@ final class HelpChecklist {
     static {
         var screens = new LinkedHashMap<String, Set<Integer>>();
         var labels = new LinkedHashMap<String, String>();
-        add(screens, labels, "VULN_SUMMARY", "취약점 관리 > 요약", 2);
-        add(screens, labels, "VULN_FINDINGS", "취약점 관리 > Finding 목록", 1, 2, 4, 9, 10);
-        add(screens, labels, "VULN_WORKLOADS", "취약점 관리 > 워크로드", 3);
-        add(screens, labels, "VULN_SCANS", "취약점 관리 > 스캔", 3, 9);
-        add(screens, labels, "RUNTIME", "인프라 보안 > 런타임 보안", 5);
-        add(screens, labels, "IAC", "인프라 보안 > IaC 보안", 4, 6, 7, 8);
-        add(screens, labels, "SECRET_FINDINGS", "시크릿 > 키·노출 위치", 7);
-        add(screens, labels, "SECRET_CASES", "시크릿 > 대응 관리", 7, 10);
-        add(screens, labels, "COMPLIANCE", "인프라 보안 > 컴플라이언스", 8, 10);
+        add(screens, labels, "VULN_SUMMARY", "이미지 보안 > 현황", 2);
+        add(screens, labels, "VULN_FINDINGS", "이미지 보안 > 취약점 목록", 1, 2, 4, 9, 10);
+        add(screens, labels, "VULN_WORKLOADS", "이미지 보안 > 실행 중 워크로드", 3);
+        add(screens, labels, "VULN_SCANS", "이미지 보안 > 이미지 검사", 3, 9);
+        add(screens, labels, "RUNTIME", "보안 점검 > 런타임 보안", 5);
+        add(screens, labels, "IAC", "보안 점검 > IaC 보안", 4, 6, 7, 8);
+        add(screens, labels, "SECRET_FINDINGS", "시크릿 보안 > 발견된 키", 7);
+        add(screens, labels, "SECRET_CASES", "시크릿 보안 > 조치 관리", 7, 10);
+        add(screens, labels, "COMPLIANCE", "보안 점검 > 컴플라이언스", 8, 10);
         add(screens, labels, OUTSIDE, "Logssey 밖", 5, 6, 8, 10);
         SCREENS = Map.copyOf(screens);
         SCREEN_LABELS = Map.copyOf(labels);

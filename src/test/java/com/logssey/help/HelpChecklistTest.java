@@ -84,7 +84,7 @@ class HelpChecklistTest {
         assertThat(first.titles()).containsExactly("1. 무엇이 터졌나");
         assertThat(first.screen()).isEqualTo("VULN_FINDINGS");
         assertThat(result.cards().get(8).titles()).containsExactly("9. 고치고 다시 확인", "10. 기록·보고");
-        assertThat(result.text()).contains("1. 무엇이 터졌나 (취약점 관리 > Finding 목록)", "Logssey 밖", "볼 수 없어요");
+        assertThat(result.text()).contains("1. 무엇이 터졌나 (이미지 보안 > 취약점 목록)", "Logssey 밖", "볼 수 없어요");
         assertThat(result.sources()).hasSize(10)
                 .allSatisfy(source -> assertThat(source.doc()).isEqualTo(HelpChecklist.PLAYBOOK_FILE));
     }
