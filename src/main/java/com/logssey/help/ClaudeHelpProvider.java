@@ -36,8 +36,8 @@ class ClaudeHelpProvider {
     private static final int MAX_RESPONSE_BYTES = 256 * 1024;
     /** Room for a ten-line incident checklist in Korean (HelpAnswerFilter.MAX_ANSWER_CHARS). */
     static final int MAX_TOKENS = 4_500;
-    /** Ten short cards in JSON fit well under this. */
-    static final int CHECKLIST_MAX_TOKENS = 2_000;
+    /** Up to HelpChecklist.MAX_CARDS (20) cards of at most 120 characters each in JSON fit under this. */
+    static final int CHECKLIST_MAX_TOKENS = 3_000;
     static final String SYSTEM_PROMPT = """
             You are the Logssey usage-help assistant inside the Logssey security dashboard.
             Answer in Korean, only about how to use the Logssey screens.

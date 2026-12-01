@@ -23,6 +23,11 @@ final class HelpChecklist {
     static final String PLAYBOOK_FILE = "09-incident-playbook.md";
     static final String MODE = "checklist";
     static final int CHECK_COUNT = 10;
+    /**
+     * One card per check is the usual shape, but a check may continue on the next card at another screen
+     * (for example check 5 on RUNTIME, then on OUTSIDE). Live runs showed half of the replies did this.
+     */
+    static final int MAX_CARDS = 20;
     static final int MAX_FOCUS_CHARS = 120;
     static final String OUTSIDE = "OUTSIDE";
     static final String CLOSING = "화면에서 직접 확인해 주세요. 저는 실제 탐지 결과를 볼 수 없어요.";
@@ -56,6 +61,8 @@ final class HelpChecklist {
             Reply only with JSON matching the given schema. Never write HTML, Markdown, URLs or paths.
             Cover all ten numbered checks of the playbook in ascending order. You may put neighbouring checks
             in one card only when they use the same screen; never drop a check.
+            When one check needs two places (a Logssey screen and work outside Logssey, or two screens), you may
+            continue that check in the very next card with a different screen. Use at most 20 cards.
             For each card choose the one screen key where the playbook says to look for those checks;
             use OUTSIDE when that part of the check happens outside Logssey.
             Screen keys and the checks they may serve:
@@ -173,9 +180,11 @@ final class HelpChecklist {
         if (root == null || !root.isObject() || root.size() != 1 || !root.path("cards").isArray()) return Checked.failed("ROOT_SHAPE");
 
         JsonNode items = root.path("cards");
-        if (items.isEmpty() || items.size() > CHECK_COUNT) return Checked.failed("CARD_COUNT");
+        if (items.isEmpty() || items.size() > MAX_CARDS) return Checked.failed("CARD_COUNT");
         var cards = new ArrayList<Card>();
         int expected = 1;
+        // Screens already used for the last check, so a continuation card must go to a new screen.
+        var lastCheckScreens = new java.util.HashSet<String>();
         for (JsonNode item : items) {
             if (!item.isObject() || item.size() != 3) return Checked.failed("CARD_SHAPE");
             JsonNode checks = item.path("checks");
@@ -192,13 +201,20 @@ final class HelpChecklist {
             for (JsonNode check : checks) {
                 if (!check.isIntegralNumber()) return Checked.failed("CHECK_NOT_NUMBER");
                 int number = check.asInt();
-                // Checks must run 1..10 in order with none missing or repeated, and the screen must serve each one.
-                if (number != expected || !titles.containsKey(number)) return Checked.failed("CHECK_ORDER");
+                // Checks run 1..10 in order with none missing, and the screen must serve each one. The only repeat
+                // allowed is the previous check at the start of the next card, on a screen not used for it yet.
+                boolean continues = numbers.isEmpty() && number == expected - 1
+                        && !lastCheckScreens.contains(screen.asText());
+                if ((number != expected && !continues) || !titles.containsKey(number)) return Checked.failed("CHECK_ORDER");
                 if (!allowed.contains(number)) return Checked.failed("SCREEN_NOT_ALLOWED");
                 numbers.add(number);
                 cardTitles.add(titles.get(number));
-                expected++;
+                if (!continues) {
+                    expected++;
+                    lastCheckScreens.clear();
+                }
             }
+            lastCheckScreens.add(screen.asText());
             String focus = HelpAnswerFilter.withoutMarkdownMarks(focusNode.asText()).strip();
             if (focus.isEmpty() || focus.length() > MAX_FOCUS_CHARS || focus.indexOf('\n') >= 0
                     || !HelpAnswerFilter.safe(focus)) return Checked.failed("FOCUS_INVALID");
@@ -255,7 +271,7 @@ final class HelpChecklist {
     }
 
     private static List<HelpAnswerFilter.Source> sources(HelpDocument playbook, List<Card> cards) {
-        return cards.stream().flatMap(card -> card.titles().stream())
+        return cards.stream().flatMap(card -> card.titles().stream()).distinct()
                 .map(title -> new HelpAnswerFilter.Source(playbook.file(), playbook.title(), title)).toList();
     }
 }

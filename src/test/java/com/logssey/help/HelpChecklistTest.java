@@ -181,6 +181,52 @@ class HelpChecklistTest {
         assertThat(parse(modelReply(answer(validCards()))).fallback()).isFalse();
     }
 
+    /**
+     * Design doc 18.16: half of the live checklist replies split one check over two screens (5 on RUNTIME, then 5 on
+     * OUTSIDE) and fell back to text. A check may now continue on the very next card at a screen not used for it yet.
+     */
+    @Test
+    void aCheckMayContinueOnTheNextCardAtAnotherScreen() {
+        // Shapes of the four live fallbacks (CARD_COUNT x3, CHECK_ORDER x1).
+        var split = new ArrayList<>(List.of(
+                card("VULN_FINDINGS", "CVE 검색", 1), card("VULN_FINDINGS", "위험도와 실행 중", 2),
+                card("VULN_WORKLOADS", "검사 없음 · 불일치", 3), card("IAC", "지금 열린 공격 경로", 4),
+                card("RUNTIME", "탐지 결과와 Sensor 상태", 5), card("OUTSIDE", "웹 서버 접근 로그", 5),
+                card("OUTSIDE", "보안 그룹으로 막기", 6), card("SECRET_FINDINGS", "발견된 키", 7),
+                card("COMPLIANCE", "새 점검", 8), card("IAC", "코드 밖 설정 변경", 8), card("OUTSIDE", "클라우드 감사 로그", 8),
+                card("VULN_SCANS", "새 검사", 9), card("SECRET_CASES", "대응 건 기록", 10), card("OUTSIDE", "담당 부서 확인", 10)));
+        var result = parse(modelReply(answer(split)));
+        assertThat(result.fallback()).as(String.valueOf(result.reasonCode())).isFalse();
+        assertThat(result.cards()).hasSize(14);
+        assertThat(result.cards().get(5).titles()).containsExactly("5. 이미 뚫렸나");
+        assertThat(result.cards().get(5).screen()).isEqualTo("OUTSIDE");
+        assertThat(result.sources()).hasSize(10);
+
+        var merged = validCards();
+        merged.set(5, card("OUTSIDE", "로그를 보고 보안 그룹으로 막습니다.", 5, 6));  // 5 continues, then 6
+        assertThat(parse(modelReply(answer(merged))).fallback()).isFalse();
+    }
+
+    @Test
+    void continuingACheckStillNeedsOrderAndANewScreen() {
+        // Same screen again: should have been one card.
+        assertThat(parseWith(cards -> cards.add(5, card("RUNTIME", "한 번 더", 5))).reasonCode())
+                .isEqualTo("CHECKLIST_INVALID_FORMAT:CHECK_ORDER");
+        // Going back to an older check.
+        assertThat(parseWith(cards -> cards.add(6, card("RUNTIME", "다시 5번", 5))).reasonCode())
+                .isEqualTo("CHECKLIST_INVALID_FORMAT:CHECK_ORDER");
+        // A repeat inside one card.
+        assertThat(parseWith(cards -> cards.set(4, card("RUNTIME", "5번 두 번", 5, 5))).reasonCode())
+                .isEqualTo("CHECKLIST_INVALID_FORMAT:CHECK_ORDER");
+        // The continued check must still be served by its screen (check 5 is not on COMPLIANCE).
+        assertThat(parseWith(cards -> cards.add(5, card("COMPLIANCE", "5번 이어서", 5))).reasonCode())
+                .isEqualTo("CHECKLIST_INVALID_FORMAT:SCREEN_NOT_ALLOWED");
+        // More than MAX_CARDS cards.
+        assertThat(parseWith(cards -> {
+            for (int i = 0; i < HelpChecklist.MAX_CARDS; i++) cards.add(card("OUTSIDE", "더", 10));
+        }).reasonCode()).isEqualTo("CHECKLIST_INVALID_FORMAT:CARD_COUNT");
+    }
+
     /** Design doc 18.8.1: valid cards always come back as cards, ending with the fixed closing sentence. */
     @Test
     void validCardsAlwaysBecomeCardsWithTheFixedClosing() {
