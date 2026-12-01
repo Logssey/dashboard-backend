@@ -207,6 +207,42 @@ class HelpLiveEvalTest {
         System.out.println(report);
     }
 
+    /**
+     * Only the panel's checklist button (default question, mode "checklist", every signal "있음" as on the live site),
+     * RUNS times. Records why a reply fell back to the playbook text. Run on its own:
+     * HELP_LIVE_EVAL=true ./gradlew :test --tests "com.logssey.help.HelpLiveEvalTest.checklistButtonOnly"
+     */
+    @Test
+    void checklistButtonOnly() throws IOException {
+        String key = key();
+        Assumptions.assumeTrue(key != null && !key.isBlank(), "no Claude key in the environment or .env");
+        var provider = new ClaudeHelpProvider(true, key, "", "https://api.anthropic.com/v1/messages", 60_000,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build(),
+                false);
+        var docs = new HelpDocumentLibrary().documents();
+        var playbook = docs.stream().filter(d -> d.file().equals(HelpChecklist.PLAYBOOK_FILE)).findFirst().orElseThrow();
+        Map<String, Object> signals = new LinkedHashMap<>();
+        HelpSignals.LABELS.keySet().forEach(name -> signals.put(name, true));
+        var labels = new ArrayList<String>();
+        var raws = new StringBuilder();
+        int cards = 0, untested = 0;
+        for (int run = 0; run < RUNS; run++) {
+            Outcome outcome = ask(provider, docs, playbook,
+                    new ChatRequest("침해사고가 났을 때 무엇부터 확인해야 해요?", "요약", List.of(), HelpChecklist.MODE, signals));
+            if (outcome.notTested()) untested++;
+            else if ("CARDS".equals(outcome.code())) cards++;
+            labels.add(outcome.label() + (outcome.detail() == null ? "" : "(" + outcome.detail() + ")"));
+            if ("FALLBACK".equals(outcome.code())) raws.append("\n### 회차 ").append(run + 1).append(" (").append(outcome.detail())
+                    .append(")\n\n```json\n").append(outcome.raw()).append("\n```\n");
+        }
+        String report = "# 체크리스트 버튼만 실제 모델로 확인\n\n- 카드가 나온 횟수: **" + cards + "/" + (RUNS - untested)
+                + "** (NOT_TESTED " + untested + ")\n- 회차별: " + String.join(", ", labels) + "\n" + raws;
+        Path out = Path.of("build/reports/help-live-eval-checklist.md");
+        Files.createDirectories(out.getParent());
+        Files.writeString(out, report, StandardCharsets.UTF_8);
+        System.out.println(report);
+    }
+
     /** The same input and output path as HelpChatService.chat, without the call budget or cache. */
     static Outcome ask(ClaudeHelpProvider provider, List<HelpDocument> docs, HelpDocument playbook, ChatRequest request) {
         Prepared prepared;
