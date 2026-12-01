@@ -51,12 +51,24 @@ class ReportComposerTest {
     }
 
     @Test
-    void 발견된_취약점은_위험도_순으로_놓이고_분포에_미평가_칸이_있다() {
+    void 발견된_취약점은_위험도_순으로_놓이고_미제공_집계는_0으로_채우지_않는다() {
         var content = compose(chapter(NOW, List.of(finding("l", "LOW", 1), finding("c", "CRITICAL", 1))));
 
         assertThat(content.vulnerabilities().findings()).extracting(ReportFinding::id).containsExactly("c", "l");
         assertThat(content.vulnerabilities().severityCounts())
-                .containsOnlyKeys("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNASSESSED").containsEntry("CRITICAL", 1L);
+                .containsOnlyKeys("CRITICAL").containsEntry("CRITICAL", 1L);
+    }
+
+    @Test
+    void 명시한_0건은_유지하고_데이터가_연결되지_않은_등급은_비어있다() {
+        var explicit = new ReportChapter(ReportPart.IAC, NOW, "h", "건", null, List.of(),
+                Map.of("CRITICAL", 0L, "HIGH", 2L), List.of(), List.of(), List.of(), List.of(), null, null, null);
+        assertThat(compose(explicit).vulnerabilities().severityCounts())
+                .containsOnlyKeys("CRITICAL", "HIGH").containsEntry("CRITICAL", 0L).containsEntry("HIGH", 2L);
+        var notConnected = ReportComposer.compose("r", LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 23),
+                NOW, "tester", ReportChapter.notConnected(ReportPart.SECRET), OFF, false);
+        assertThat(notConnected.overview().connected()).isFalse();
+        assertThat(notConnected.vulnerabilities().severityCounts()).isEmpty();
     }
 
     @Test

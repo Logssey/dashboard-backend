@@ -41,11 +41,12 @@ public class ReportRepository {
     }
 
     /** 삭제한 리포트는 목록에 나오지 않는다 */
-    List<Row> latest(int limit) {
+    List<Row> latest(int limit, boolean includeSecret) {
         return jdbc.query("""
                 SELECT report_id, part, name, period_from, period_to, created_at, content::text AS content
-                FROM report_snapshots WHERE deleted_at IS NULL ORDER BY created_at DESC, report_id DESC LIMIT ?
-                """, (rs, row) -> row(rs), limit);
+                FROM report_snapshots WHERE deleted_at IS NULL AND (? OR part <> 'SECRET')
+                ORDER BY created_at DESC, report_id DESC LIMIT ?
+                """, (rs, row) -> row(rs), includeSecret, limit);
     }
 
     Optional<Row> find(long reportId) {

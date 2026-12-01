@@ -82,7 +82,7 @@ class ClaudeReportAdvisorTest {
     }
 
     @Test
-    void 추천을_받아_항목으로_나누고_요청에는_리포트에_실린_값만_보낸다() throws Exception {
+    void 추천을_받아_항목으로_나누고_요청에는_허용된_집계만_보낸다() throws Exception {
         reply = message("end_turn", JSON.writeValueAsString(Map.of("points", List.of("원인은 두 가지", "IMDSv2 강제부터"),
                 "recommendations", List.of(Map.of("title", "IMDSv2 강제", "why", "자격 증명 탈취를 막는다",
                         "steps", List.of("변수 변경", "plan 확인", "apply 후 경로 재계산"))))));
@@ -102,8 +102,10 @@ class ClaudeReportAdvisorTest {
         assertThat(sent.has("thinking")).as("Opus 5.5 는 thinking 을 보내지 않는다").isFalse();
         var facts = JSON.readTree(sent.path("messages").get(0).path("content").asString(""));
         assertThat(facts.path("mode").asString("")).isEqualTo("report");
-        assertThat(facts.path("operatorRequest").asString("")).isEqualTo("운영 중단 없이");
-        assertThat(facts.path("topFindings").get(0).path("location").asString("")).isEqualTo("인터넷 → EC2 → 역할 → 시크릿");
+        assertThat(facts.has("operatorRequest")).isFalse();
+        assertThat(facts.has("topFindings")).isFalse();
+        assertThat(facts.path("severityCounts").path("CRITICAL").asLong()).isEqualTo(1);
+        assertThat(body.get()).doesNotContain("운영 중단 없이", "IMDSv1", "imds_tokens", "인터넷 → EC2");
         assertThat(headers.get().getFirst("x-api-key")).isEqualTo("sk-ant-api03-test");
         assertThat(headers.get().getFirst("anthropic-beta")).isEqualTo("server-side-fallback-2026-07-01");
     }
@@ -160,7 +162,7 @@ class ClaudeReportAdvisorTest {
     }
 
     @Test
-    void 취약점_한_건은_그_건과_규칙_조치만_보낸다() throws Exception {
+    void 취약점_한_건은_허용된_위험도만_보낸다() throws Exception {
         reply = message("end_turn", JSON.writeValueAsString(Map.of("points", List.of("EC2가 IMDSv1 허용"),
                 "recommendations", List.of(Map.of("title", "IMDSv2 강제", "why", "자격 증명 탈취 차단", "steps", List.of("a", "b"))))));
         var ch = chapter();
@@ -170,7 +172,9 @@ class ClaudeReportAdvisorTest {
         assertThat(advice.status()).isEqualTo(ReportAdvice.GENERATED);
         var facts = JSON.readTree(JSON.readTree(body.get()).path("messages").get(0).path("content").asString(""));
         assertThat(facts.path("mode").asString("")).isEqualTo("finding");
-        assertThat(facts.path("finding").path("title").asString("")).isEqualTo("인터넷에서 시크릿까지 열린 공격 경로");
+        assertThat(facts.path("severity").asString("")).isEqualTo("CRITICAL");
+        assertThat(facts.has("finding")).isFalse();
+        assertThat(facts.has("ruleActions")).isFalse();
         assertThat(facts.has("topFindings")).isFalse();
     }
 

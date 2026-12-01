@@ -16,6 +16,7 @@ import com.logssey.common.error.ErrorCode;
 import com.logssey.iac.query.IacQueryRepository;
 import com.logssey.iac.query.IacQueryService;
 import com.logssey.iac.report.IacReportChapterProvider;
+import com.logssey.secret.access.SecretAccessService;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
@@ -60,6 +61,7 @@ class ReportServiceTest {
         jdbc.execute("TRUNCATE report_audit_events, report_finding_advice, report_snapshots, iac_run_path_changes, iac_attack_paths, iac_findings, "
                 + "iac_jobs, iac_runs, iac_repos, iac_data_assets, dashboard_users RESTART IDENTITY CASCADE");
         jdbc.update("INSERT INTO dashboard_users (login_id, password_hash, display_name, role) VALUES ('admin', 'h', '관리자', 'ADMIN')");
+        jdbc.update("INSERT INTO secret_role_grants (user_id, role, granted_by_user_id, grant_source) VALUES (1, 'SECURITY', 1, 'MANUAL')");
         jdbc.update("INSERT INTO iac_data_assets (arn, kind, tier) VALUES ('arn:aws:secretsmanager:ap-northeast-1:111122223333:secret:prod/db', 'SECRET', 1)");
         jdbc.update("INSERT INTO iac_jobs (kind, trigger_type, status, finished_at) VALUES ('COLLECT_GRAPH', 'SCHEDULED', 'SUCCEEDED', now() - interval '1 hour')");
         jdbc.update("""
@@ -96,11 +98,27 @@ class ReportServiceTest {
         var providers = new ArrayList<ReportChapterProvider>(
                 List.of(new IacReportChapterProvider(new IacQueryService(new IacQueryRepository(jdbc)))));
         providers.addAll(List.of(extra));
-        return new ReportService(new ReportRepository(jdbc), providers, fakeAdvisor(), new DataSourceTransactionManager(datasource));
+        return new ReportService(new ReportRepository(jdbc), providers, fakeAdvisor(), new DataSourceTransactionManager(datasource), new SecretAccessService(jdbc));
     }
 
     private static ReportDtos.CreateRequest request(String name, List<String> parts, String ai) {
         return new ReportDtos.CreateRequest(name, TODAY.minusDays(30), TODAY, parts, ai);
+    }
+
+    @Test
+    void 접근할_수_없는_시크릿이_최근_50개를_차지해도_다른_리포트를_찾는다() {
+        var service = service();
+        long iacId = service.create(request(null, List.of("IAC"), null), "admin").reportIds().getFirst();
+        var chapter = new ReportChapter(ReportPart.SECRET, OffsetDateTime.now(), "시크릿", "항목", null,
+                List.of(), java.util.Map.of(), List.of(), List.of(), List.of(), List.of(), null, null, null);
+        var secret = ReportComposer.compose("시크릿", TODAY.minusDays(1), TODAY, OffsetDateTime.now().plusMinutes(1),
+                "관리자", chapter, ReportAdvice.notGenerated(ReportAdvice.DISABLED, "TEST", null, null));
+        var repository = new ReportRepository(jdbc);
+        for (int i = 0; i < 55; i++) repository.insert(secret, 1L);
+
+        assertThat(service.list("admin")).hasSize(50).allMatch(item -> item.part() == ReportPart.SECRET);
+        jdbc.update("UPDATE secret_role_grants SET revoked_at = now() WHERE user_id = 1 AND role = 'SECURITY'");
+        assertThat(service.list("admin")).extracting(ReportDtos.ListItem::reportId).containsExactly(iacId);
     }
 
     @Test

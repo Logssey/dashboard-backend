@@ -33,7 +33,12 @@ public final class ReportHtmlRenderer {
         var html = new StringBuilder(64_000);
         html.append("<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\">")
                 .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
-                .append("<title>").append(h(c.name())).append("</title><style>").append(STYLES).append("</style></head><body>")
+                .append("<title>").append(h(c.name())).append("</title><style>").append(STYLES)
+                .append(".disclaimer .summary-note{font-size:10px;font-weight:400;line-height:1.65;color:#43516a}.disclaimer .summary-metric{font-size:11px;color:#4935a2}")
+                .append(".report-date{white-space:nowrap;overflow-wrap:normal}")
+                .append(".keep-with-next{break-inside:avoid;page-break-inside:avoid}h3{break-after:avoid;page-break-after:avoid}")
+                .append("@media print{table{font-size:9pt}.finding dd,.card p,.card ol,.plain{font-size:9pt}.limit-note,.limitations li{font-size:8.5pt}.status-strip span,.finding dt{font-size:8pt}}")
+                .append("</style></head><body>")
                 .append("<aside class=\"print-help\">브라우저 인쇄 메뉴에서 PDF로 저장할 수 있습니다.</aside><main class=\"report\">");
         cover(html, id, c);
         priorities(html, c);
@@ -49,38 +54,56 @@ public final class ReportHtmlRenderer {
         var o = c.overview();
         html.append("<section class=\"cover page\"><header class=\"brand\"><b>logssey</b><span>CLOUD SECURITY</span></header>")
                 .append("<div class=\"cover-main\"><p class=\"eyebrow\">").append(h(c.part().label())).append(" REPORT</p><h1>")
-                .append(h(c.name())).append("</h1><p>").append(h(o.headline())).append("</p></div><dl class=\"cover-meta\">")
+                .append(h(c.name())).append("</h1><p>")
+                .append(o.connected() ? h(o.headline()) : "데이터 연결 전이라 위험을 판단할 수 없습니다.")
+                .append("</p></div><dl class=\"cover-meta\">")
                 .append(meta("파트", c.part().label()))
                 .append(meta("보고 기간", c.periodFrom() + " ~ " + c.periodTo()))
                 .append(meta("생성 시각", time(c.createdAt())))
                 .append(meta("생성자", c.createdBy()))
-                .append(meta("데이터 기준 시각", time(o.dataAsOf()) + (o.stale() ? " (24시간 넘게 갱신 안 됨)" : "")))
+                .append(meta("데이터 기준 시각", time(o.dataAsOf()) + (o.stale() && o.dataAsOf() != null ? " (24시간 넘게 갱신 안 됨)" : "")))
                 .append(meta("리포트 ID", id))
-                .append("</dl><p class=\"classification\">INTERNAL · 스냅샷 · 비밀값·계정 ID·내부 식별자는 싣지 않음</p></section>");
+                .append("</dl><p class=\"classification\">INTERNAL · 스냅샷 · 공유 전에 포함된 정보를 확인하세요</p></section>");
     }
 
     private static void vulnerabilities(StringBuilder html, ReportContent c, Map<String, ReportAdvice> findingAdvice) {
         var v = c.vulnerabilities();
         html.append("<section class=\"page\">").append(heading(2, "발견된 취약점", v.unit()))
-                .append("<div class=\"disclaimer\"><b>한 줄 결론</b><p>").append(h(c.overview().headline())).append("</p></div>")
+                .append("<div class=\"disclaimer\"><b>한 줄 결론</b><p>")
+                .append(c.overview().connected() ? h(c.overview().headline()) : "데이터 연결 전이라 위험을 판단할 수 없습니다.")
+                .append("</p></div>")
                 .append("<div class=\"status-strip\">");
         for (String sev : ReportComposer.SEVERITIES) {
+            Long count = v.severityCounts().get(sev);
             html.append("<div class=\"").append(sev.toLowerCase()).append("\"><span>").append(SEVERITY.get(sev))
-                    .append("</span><strong>").append(c.overview().connected() ? v.severityCounts().getOrDefault(sev, 0L) : "—")
+                    .append("</span><strong>").append(c.overview().connected() && count != null ? count : "—")
                     .append("</strong></div>");
         }
         html.append("</div>");
-        if (c.overview().connected()) html.append("<p class=\"limit-note\">기한 초과 ").append(v.overdue()).append("건 · 7일 안 ")
-                .append(v.dueSoon()).append("건 · 기본 기한으로 계산 ").append(v.byDefault())
-                .append("건 (Critical 15일 · High 30일 · Medium 90일 · Low 180일)</p>");
+        if (c.overview().connected()) {
+            long missingDue = v.findings().stream().filter(f -> f.dueAt() == null).count();
+            boolean noKnownDue = missingDue > 0 && missingDue == v.findings().size();
+            html.append("<p class=\"limit-note\">기한 초과 ")
+                    .append(noKnownDue ? "—" : v.overdue() + "건")
+                    .append(" · 7일 안 ").append(noKnownDue ? "—" : v.dueSoon() + "건");
+            if (missingDue > 0) {
+                html.append(" · 기한 미지정 ").append(missingDue).append("건");
+                if (!noKnownDue) html.append(" (기한 초과와 7일 안은 기한이 있는 항목만 계산)");
+            }
+            html.append(" · 기본 기한으로 계산 ").append(v.byDefault())
+                    .append("건 (Critical 15일 · High 30일 · Medium 90일 · Low 180일)</p>");
+        }
         if (v.findings().isEmpty()) {
-            html.append("<div class=\"empty\">").append(empty(c, "열린 취약점이 없습니다.")).append("</div>");
+            String whenConnected = c.overview().dataAsOf() == null
+                    ? "데이터 기준 시각이 기록되지 않아 수집 여부와 점검 범위를 확인해야 합니다."
+                    : "리포트에 열린 항목이 없습니다. 검사 범위와 데이터 기준 시각도 확인하세요.";
+            html.append("<div class=\"empty\">").append(empty(c, whenConnected)).append("</div>");
         } else {
             html.append("<table><thead><tr><th>위험도</th><th>취약점</th><th>위치</th><th>발견일</th><th>기한</th></tr></thead><tbody>");
             v.findings().stream().limit(FINDINGS_LIMIT).forEach(f -> html.append("<tr><td>").append(pill(f.severity()))
                     .append("</td><td><b>").append(h(f.title())).append("</b><small>").append(h(f.id())).append(" · ")
-                    .append(h(f.evidence())).append("</small></td><td>").append(h(f.location())).append("</td><td>")
-                    .append(day(f.foundAt())).append("</td><td>").append(due(f)).append("</td></tr>"));
+                    .append(h(f.evidence())).append("</small></td><td>").append(h(f.location())).append("</td><td class=\"report-date\">")
+                    .append(day(f.foundAt())).append("</td><td class=\"report-date\">").append(due(f)).append("</td></tr>"));
             html.append("</tbody></table>");
             if (v.findings().size() > FINDINGS_LIMIT) {
                 html.append("<p class=\"limit-note\">위험도가 높은 ").append(FINDINGS_LIMIT).append("건만 실었습니다.</p>");
@@ -101,16 +124,20 @@ public final class ReportHtmlRenderer {
 
     private static void remediation(StringBuilder html, ReportContent c) {
         var r = c.remediation();
-        html.append("<section class=\"page\">").append(heading(3, "공통 조치 방안", "여러 취약점에 함께 적용되는 조치 · 해결하는 취약점이 많은 순"));
+        html.append("<section class=\"page\">").append(heading(3, "공통 조치 방안", "여러 항목에 함께 적용되는 조치 · 관련 항목이 많은 순"));
         if (r.actions().isEmpty()) {
             html.append("<div class=\"empty\">").append(empty(c, "공통 조치가 없습니다.")).append("</div>");
         }
         r.actions().forEach(a -> html.append("<div class=\"card\"><b><span class=\"rank\">").append(a.rank())
-                .append("</span> ").append(h(a.title())).append("</b><p>").append(h(a.how())).append("</p><small>해결되는 취약점 ")
+                .append("</span> ").append(h(a.title())).append("</b><p>").append(h(a.how())).append("</p><small>관련 항목 ")
                 .append(a.findingIds().size()).append("건").append(a.findingIds().isEmpty() ? "" : ": " + h(ids(a.findingIds())))
-                .append(a.impact() == null ? "" : " · " + h(a.impact())).append("</small></div>"));
+                .append(a.impact() == null ? "" : " · 리포트가 제시한 영향: " + h(a.impact())).append("</small></div>"));
+        if (!r.actions().isEmpty()) {
+            html.append("<p class=\"limit-note\">위 영향은 리포트의 예상입니다. 변경 전 영향을 검토하고 적용 후 다시 점검하세요.</p>");
+        }
         var ai = r.advice();
-        html.append("<h3>AI 전체 조치 계획</h3>");
+        // 제목만 쪽 끝에 남지 않도록 제목과 첫 내용을 함께 묶는다.
+        html.append("<div class=\"keep-with-next\"><h3>AI 전체 조치 계획</h3>");
         if (ai.request() != null) {
             html.append("<p class=\"limit-note\">요청 내용: ").append(h(ai.request())).append("</p>");
         }
@@ -119,12 +146,12 @@ public final class ReportHtmlRenderer {
             advice(html, ai);
             html.append("</div>");
             html.append("<p class=\"limit-note\">").append(h(ai.model())).append(" · ").append(time(ai.generatedAt()))
-                    .append(" · AI 추천은 참고용입니다. 적용 전에 담당자가 확인하세요.</p>");
+                    .append(" · AI 추천은 참고용입니다. 적용 전에 담당자가 확인하세요.</p></div>");
         } else {
             html.append("<div class=\"empty\">")
                     .append(ReportAdvice.DISABLED.equals(ai.status()) ? "AI 추천이 꺼져 있어 규칙에 따른 조치만 실었습니다."
                             : "AI 추천을 받지 못했습니다 (" + h(ai.reason()) + "). 규칙에 따른 조치를 참고하세요.")
-                    .append("</div>");
+                    .append("</div></div>");
         }
         html.append("</section>");
     }
@@ -145,8 +172,14 @@ public final class ReportHtmlRenderer {
 
     private static void priorities(StringBuilder html, ReportContent c) {
         html.append("<section class=\"page\">").append(heading(1, "처리 우선순위", "기한 초과 → 위험도 → 오래된 순, 급한 것부터 5건"));
+        summary(html, c);
         if (c.priorities().isEmpty()) {
-            html.append("<div class=\"empty\">").append(empty(c, "처리할 취약점이 없습니다.")).append("</div></section>");
+            String whenConnected = c.vulnerabilities().findings().isEmpty()
+                    ? c.overview().dataAsOf() == null
+                        ? "데이터 기준 시각이 기록되지 않아 수집 여부와 점검 범위를 확인해야 합니다."
+                        : "리포트에 열린 항목이 없습니다. 검사 범위와 데이터 기준 시각도 확인하세요."
+                    : "우선순위를 정한 항목이 없습니다. 미평가 항목과 상세 목록을 확인하세요.";
+            html.append("<div class=\"empty\">").append(empty(c, whenConnected)).append("</div></section>");
             return;
         }
         for (var p : c.priorities()) {
@@ -160,6 +193,33 @@ public final class ReportHtmlRenderer {
                     .append(meta("담당", f.assignee())).append(meta("조치", f.action())).append("</dl></div>");
         }
         html.append("</section>");
+    }
+
+    /** 입력 스냅샷에 있는 값만 요약하고, 판단에 필요한 제한도 같은 곳에서 안내한다. */
+    private static void summary(StringBuilder html, ReportContent c) {
+        var o = c.overview();
+        html.append("<div class=\"disclaimer\"><b>먼저 읽는 결론</b><p>")
+                .append(o.connected() ? h(o.headline()) : "리포트 데이터가 연결되지 않아 위험을 판단할 수 없습니다. 빈칸은 0건이 아닙니다.")
+                .append("</p>");
+        if (o.connected() && o.keyMetric() != null) {
+            html.append("<p class=\"summary-metric\">").append(h(o.keyMetric().label())).append(": ")
+                    .append(o.keyMetric().value()).append("</p>");
+        }
+        if (o.connected() && c.part() == ReportPart.IAC) {
+            html.append("<p class=\"summary-note\">경로는 설정을 바탕으로 분석한 위험이며, 실제 침해나 유출이 확인됐다는 뜻은 아닙니다.</p>");
+        } else if (o.connected() && c.part() == ReportPart.VULNERABILITY) {
+            html.append("<p class=\"summary-note\">취약점의 심각도와 서비스에서 해당 취약점에 도달할 수 있는지는 다른 정보입니다. 판정 전 항목도 확인하세요.</p>");
+        } else if (o.connected() && c.part() == ReportPart.SECRET) {
+            html.append("<p class=\"summary-note\">노출 의심은 실제 유출이 확인됐다는 뜻이 아닙니다. 미평가 항목과 점검 범위도 확인하세요.</p>");
+        }
+        if (o.connected() && o.note() != null && !o.note().isBlank()) {
+            html.append("<p class=\"summary-note\">").append(h(o.note())).append("</p>");
+        }
+        if (o.connected() && o.dataAsOf() == null) {
+            html.append("<p class=\"summary-note\">데이터 기준 시각이 없어 수집 여부와 점검 범위를 확인해야 합니다.</p>");
+        }
+        html.append("<p class=\"summary-note\">데이터 기준: ").append(time(o.dataAsOf()))
+                .append(o.stale() && o.dataAsOf() != null ? " · 24시간 넘게 갱신되지 않음" : "").append("</p></div>");
     }
 
     private static void appendix(StringBuilder html, ReportContent c) {
@@ -183,7 +243,7 @@ public final class ReportHtmlRenderer {
                 .append("<li>미평가는 위험이 낮다는 뜻이 아니라, 근거가 모자라 등급을 정하지 못했다는 뜻입니다.</li>")
                 .append("<li>위험도는 위험의 크기이고, 막을지(차단·경고)는 대응 칸에 따로 적었습니다.</li>")
                 .append("<li>AI 추천은 리포트에 실린 값만 보고 만든 참고안입니다.</li>")
-                .append("<li>비밀값, 계정 ID, 내부 IP, 인스턴스 ID, ARN, 시크릿 이름은 싣지 않았습니다.</li>")
+                .append("<li>리포트를 공유하기 전에 비밀값과 내부 식별자 등 민감한 정보가 포함되지 않았는지 확인하세요.</li>")
                 .append("</ol></div></section>");
     }
 
@@ -203,8 +263,9 @@ public final class ReportHtmlRenderer {
     }
 
     private static String pill(String severity) {
-        return "<span class=\"pill " + (severity == null ? "unassessed" : severity.toLowerCase()) + "\">"
-                + h(SEVERITY.getOrDefault(severity, "미평가")) + "</span>";
+        String known = severity != null && SEVERITY.containsKey(severity) ? severity : "UNASSESSED";
+        return "<span class=\"pill " + known.toLowerCase(java.util.Locale.ROOT) + "\">"
+                + h(SEVERITY.get(known)) + "</span>";
     }
 
     private static String due(ReportFinding f) {

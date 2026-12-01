@@ -3,10 +3,13 @@ package com.logssey.secret.query;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.logssey.common.error.ApiException;
+import com.logssey.common.error.ErrorCode;
 import com.logssey.overview.*;
 import com.logssey.secret.access.*;
 import com.logssey.secret.closure.SecretClosureService;
 import com.logssey.secret.command.SecretCommandExecutor;
+import com.logssey.secret.report.SecretReportChapterProvider;
 import com.logssey.secret.response.SecretLocationWorkflow;
 import com.logssey.secret.risk.SecretRiskQueryService;
 import com.logssey.secret.snapshot.SecretReadSnapshots;
@@ -49,6 +52,8 @@ class SecretOverviewProjectionIntegrationTest {
     long test=connection(); grant(test); long testCase=fixture(test,scope(test,"TEST"),"TEST");
     long unclassified=connection(); grant(unclassified);
     long unclassifiedCase=fixture(unclassified,scope(unclassified,"UNCLASSIFIED"),"UNCLASSIFIED");
+    // A newer test observation must never become the data-as-of time of an operational report.
+    jdbc.update("UPDATE secret_occurrences SET last_seen_at=now()+interval '1 day' WHERE occurrence_id=(SELECT opening_occurrence_id FROM secret_response_cases WHERE case_id=?)",testCase);
     jdbc.update("INSERT INTO secret_occurrences(credential_set_id,connection_id,scope_id,source_object_ref,location_key,environment,exposure_status,exposure_range,presence_status,first_seen_at,last_seen_at) SELECT credential_set_id,connection_id,scope_id,'private-path','L2','UNKNOWN','ABNORMAL','UNKNOWN','PRESENT',now(),now() FROM secret_occurrences WHERE occurrence_id=(SELECT opening_occurrence_id FROM secret_response_cases WHERE case_id=?)",visible);
     jdbc.update("INSERT INTO secret_case_occurrences(case_id,occurrence_id,credential_set_id) SELECT ?,max(occurrence_id),credential_set_id FROM secret_occurrences WHERE credential_set_id=(SELECT credential_set_id FROM secret_response_cases WHERE case_id=?) GROUP BY credential_set_id",visible,visible);
     var result=projection.read("security","ALL");
@@ -59,6 +64,12 @@ class SecretOverviewProjectionIntegrationTest {
         .containsExactlyInAnyOrder("PRODUCTION","TEST","UNCLASSIFIED");
     assertThat(result.cases().getFirst().environment()).isEqualTo("UNKNOWN");
     assertThat(result.cases().getFirst().severity()).isEqualTo("UNASSESSED");
+    var production=projection.readProduction("security","ALL");
+    var productionObserved=jdbc.queryForObject("SELECT max(last_seen_at) FROM secret_occurrences WHERE scope_id=?",OffsetDateTime.class,scope).toInstant();
+    assertThat(production.cases()).extracting(SecretOverviewProjection.Case::id).containsExactly(visible);
+    assertThat(production.cases()).extracting(SecretOverviewProjection.Case::caseOrigin).containsExactly("PRODUCTION");
+    assertThat(production.lastObservedAt()).isEqualTo(productionObserved);
+    assertThat(result.lastObservedAt()).isAfter(production.lastObservedAt());
     assertThat(projection.read("security","PROD").cases()).isEmpty();
     jdbc.update("UPDATE secret_occurrences SET environment='PROD' WHERE occurrence_id=(SELECT opening_occurrence_id FROM secret_response_cases WHERE case_id=?)",unclassifiedCase);
     assertThat(projection.read("security","PROD").cases()).extracting(SecretOverviewProjection.Case::id).containsExactly(unclassifiedCase);
@@ -101,10 +112,35 @@ class SecretOverviewProjectionIntegrationTest {
     assertThat(overview.getPriorityFindings(EnvironmentFilter.ALL,4,"security").items()).isEmpty();
     assertThat(overview.getSummary(EnvironmentFilter.ALL,"security").unreviewedCount()).isZero();
   }
+  @Test void secretReportUsesOnlyProductionCasesAndProductionObservation() {
+    grantGlobal();
+    long productionCase=fixture(connection,scope,"PRODUCTION");
+    long testConnection=connection();
+    long testCase=fixture(testConnection,scope(testConnection,"TEST"),"TEST");
+    long unclassifiedConnection=connection();
+    long unclassifiedCase=fixture(unclassifiedConnection,scope(unclassifiedConnection,"UNCLASSIFIED"),"UNCLASSIFIED");
+    jdbc.update("UPDATE secret_occurrences SET last_seen_at=now()+interval '1 day' WHERE occurrence_id IN (SELECT opening_occurrence_id FROM secret_response_cases WHERE case_id IN (?,?))",testCase,unclassifiedCase);
+    var expectedObserved=jdbc.queryForObject("SELECT last_seen_at FROM secret_occurrences WHERE occurrence_id=(SELECT opening_occurrence_id FROM secret_response_cases WHERE case_id=?)",OffsetDateTime.class,productionCase);
+    var chapter=new SecretReportChapterProvider(new SecretAccessService(jdbc),projection)
+        .chapter(OffsetDateTime.now().minusDays(1),OffsetDateTime.now().plusDays(1),"security");
+    assertThat(chapter.keyMetric().value()).isEqualTo(1);
+    assertThat(chapter.severityCounts()).containsEntry("UNASSESSED",1L);
+    assertThat(chapter.findings()).hasSize(1);
+    assertThat(chapter.dataAsOf().toInstant()).isEqualTo(expectedObserved.toInstant());
+  }
+  @Test void testOnlyObservationCannotGenerateAProductionReport() {
+    grantGlobal();
+    long testConnection=connection();
+    fixture(testConnection,scope(testConnection,"TEST"),"TEST");
+    var provider=new SecretReportChapterProvider(new SecretAccessService(jdbc),projection);
+    assertThatThrownBy(() -> provider.chapter(OffsetDateTime.now().minusDays(1),OffsetDateTime.now(),"security"))
+        .isInstanceOfSatisfying(ApiException.class,e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.EVIDENCE_REQUIRED));
+  }
   long user(String name){ return jdbc.queryForObject("INSERT INTO dashboard_users(login_id,password_hash,display_name,role) VALUES(?,'hash',?,'ADMIN') RETURNING user_id",Long.class,name,name); }
   long connection(){ return jdbc.queryForObject("INSERT INTO secret_connections(provider,display_name,auth_ref,status,scope_version) VALUES('GITHUB','private','protected','ACTIVE',1) RETURNING connection_id",Long.class); }
   long scope(long conn,String origin){return jdbc.queryForObject("INSERT INTO secret_connection_scopes(connection_id,scope_key,revision,content_type,approved_ref,enabled,response_origin,response_origin_set_by_user_id,response_origin_set_at) VALUES(?,'scope',1,'TEXT','private-path',true,?,?,CASE WHEN ?='UNCLASSIFIED' THEN NULL ELSE now() END) RETURNING scope_id",Long.class,conn,origin,"UNCLASSIFIED".equals(origin)?null:security,origin);}
   void grant(long conn){jdbc.update("INSERT INTO secret_role_grants(user_id,role,connection_id,granted_by_user_id,grant_source) VALUES(?,'SECURITY',?,?,'MANUAL')",security,conn,security);}
+  void grantGlobal(){jdbc.update("INSERT INTO secret_role_grants(user_id,role,connection_id,granted_by_user_id,grant_source) VALUES(?,'SECURITY',NULL,?,'MANUAL')",security,security);}
   long fixture(long conn,long scope,String origin){
     long key=jdbc.queryForObject("INSERT INTO secret_credential_sets(issuer,credential_type,component_state,fingerprint,fingerprint_key_version,masked_label,first_seen_at,last_seen_at) VALUES('AWS','AWS_ACCESS_KEY_PAIR','CONFIRMED',decode(md5(random()::text),'hex'),'test','AWS ••••1234',now(),now()) RETURNING credential_set_id",Long.class);
     long occ=jdbc.queryForObject("INSERT INTO secret_occurrences(credential_set_id,connection_id,scope_id,source_object_ref,location_key,environment,exposure_status,exposure_range,presence_status,first_seen_at,last_seen_at) VALUES(?,?,?,'private-path','L1','UNKNOWN','ABNORMAL','UNKNOWN','PRESENT',now(),now()) RETURNING occurrence_id",Long.class,key,conn,scope);

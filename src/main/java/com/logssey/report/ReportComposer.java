@@ -45,8 +45,9 @@ public final class ReportComposer {
             else if (f.dueAt().isBefore(now.plus(DUE_SOON))) soon++;
             if (f.dueDefault()) byDefault++;
         }
-        Map<String, Long> counts = new LinkedHashMap<>();
-        SEVERITIES.forEach(s -> counts.put(s, chapter.severityCounts().getOrDefault(s, 0L)));
+        // 제공자가 명시한 값만 보존한다. 누락된 등급을 0으로 채우면 미수집을 안전한 상태로 오인할 수 있다.
+        Map<String, Long> counts = chapter.severityCounts() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(chapter.severityCounts());
 
         boolean stale = chapter.dataAsOf() == null || chapter.dataAsOf().isBefore(now.minus(STALE_AFTER));
         return new ReportContent(name, chapter.part(), from, to, now, createdBy,
