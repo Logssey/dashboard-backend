@@ -22,7 +22,7 @@ final class HelpSignals {
         labels.put("liveKeys", "살아 있는 키 또는 실키 경고");
         labels.put("keyExposure", "확인이 필요한 키 노출 위치");
         labels.put("openPaths", "바깥에서 닿는 1순위 공격 경로");
-        labels.put("severeReachable", "실행 중이면서 도달 가능한 Critical·High 취약점");
+        labels.put("severeReachable", "실행 중이면서 호출 가능한 Critical·High 취약점");
         labels.put("drifts", "코드와 다르게 바뀐 설정(드리프트)");
         labels.put("unscanned", "스캔하지 않은 실행 중 워크로드");
         LABELS = Map.copyOf(labels);
