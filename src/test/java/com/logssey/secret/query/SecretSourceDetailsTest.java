@@ -49,6 +49,44 @@ class SecretSourceDetailsTest {
                 null,"UNKNOWN","Logssey/project/src/app.java","L1"))
                 .containsEntry("status","UNAVAILABLE").containsEntry("contextStatus","UNKNOWN");
     }
+    @Test void githubLinkIsPinnedToTheScannedCommitSoTheLineStillShowsTheDetection() {
+        String sha="0123456789abcdef0123456789abcdef01234567";
+        var pinned=SecretSourceDetails.describeObserved("GITHUB","github://Logssey/project/main/",
+                "github://Logssey/project/main/","OBSERVED","Logssey/project/src/app.java","L12",sha);
+        assertThat(pinned).containsEntry("branch","main").containsEntry("commit",sha)
+                .containsEntry("sourceUrl","https://github.com/Logssey/project/blob/"+sha+"/src/app.java#L12");
+
+        String sha256="0123456789abcdef".repeat(4);
+        assertThat(SecretSourceDetails.describeObserved("GITHUB","github://Logssey/project/main/",
+                "github://Logssey/project/main/","OBSERVED","Logssey/project/src/app.java","L1",sha256).get("sourceUrl"))
+                .isEqualTo("https://github.com/Logssey/project/blob/"+sha256+"/src/app.java#L1");
+    }
+
+    @Test void githubLinkFallsBackToTheBranchWhenTheScannedCommitIsMissingOrMalformed() {
+        for(String bad:java.util.Arrays.asList(null,"","main","0123456789ABCDEF0123456789ABCDEF01234567",
+                "0123456789abcdef0123456789abcdef0123456","0123456789abcdef0123456789abcdef01234567/../x")) {
+            var value=SecretSourceDetails.describeObserved("GITHUB","github://Logssey/project/main/",
+                    "github://Logssey/project/main/","RECONSTRUCTED","Logssey/project/src/app.java","L3",bad);
+            assertThat(value).containsEntry("sourceUrl","https://github.com/Logssey/project/blob/main/src/app.java#L3");
+            assertThat(value.get("commit")).isNull();
+        }
+    }
+
+    @Test void scannedCommitNeverRevivesALocationWhoseApprovedBranchChanged() {
+        assertThat(SecretSourceDetails.describeObserved("GITHUB","github://Logssey/project/develop/",
+                "github://Logssey/project/main/","OBSERVED","Logssey/project/src/app.java","L1",
+                "0123456789abcdef0123456789abcdef01234567"))
+                .containsEntry("status","UNAVAILABLE").containsEntry("reasonCode","SOURCE_APPROVAL_CHANGED")
+                .doesNotContainKey("sourceUrl");
+    }
+
+    @Test void scannedCommitIsIgnoredForNonGitHubSources() {
+        String page="11111111-2222-3333-4444-555555555555";
+        assertThat(SecretSourceDetails.describeObserved("NOTION","notion://pages/"+page,null,null,
+                "notion/pages/"+page+"/title","L1","0123456789abcdef0123456789abcdef01234567"))
+                .containsEntry("sourceUrl","https://www.notion.so/"+page.replace("-","")).doesNotContainKey("commit");
+    }
+
     @Test void notionLinksAreBoundToTheApprovedPageAndAnExactBlock() {
         String page="11111111-2222-3333-4444-555555555555",block="66666666-7777-8888-9999-aaaaaaaaaaaa";
         String ref="notion://pages/"+page;

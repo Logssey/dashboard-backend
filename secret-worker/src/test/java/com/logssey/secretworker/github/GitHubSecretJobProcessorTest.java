@@ -136,6 +136,20 @@ class GitHubSecretJobProcessorTest {
     }
 
     @Test
+    void storesOnlyWellFormedCommitIdsForSourceLinks() {
+        assertThat(GitHubSecretJobProcessor.commitSha(source(COMMIT.toUpperCase()))).isEqualTo(COMMIT);
+        assertThat(GitHubSecretJobProcessor.commitSha(source("0".repeat(64)))).isEqualTo("0".repeat(64));
+        assertThat(GitHubSecretJobProcessor.commitSha(source("0".repeat(39)))).isNull();
+        assertThat(GitHubSecretJobProcessor.commitSha(source("main"))).isNull();
+        assertThat(GitHubSecretJobProcessor.commitSha(source(null))).isNull();
+        assertThat(GitHubSecretJobProcessor.commitSha(null)).isNull();
+    }
+
+    private static GitHubCollector.Source source(String commit) {
+        return new GitHubCollector.Source("Logssey", "test-find-key", "main", commit, "fixtures/a.env", BLOB, 1);
+    }
+
+    @Test
     void collectsDetectsAndPersistsOneKeyWithoutRawContent() {
         insertRun();
         jdbc.update("UPDATE secret_connection_scopes SET synthetic_fixture=true WHERE scope_key='fixtures'");
@@ -146,6 +160,13 @@ class GitHubSecretJobProcessorTest {
                 .isEqualTo("SUCCEEDED");
         assertThat(jdbc.queryForObject("SELECT object_count FROM secret_run_scopes", Long.class))
                 .isEqualTo(1L);
+        // 발견 위치 링크는 이 실행이 실제로 읽은 커밋으로 고정된다.
+        assertThat(jdbc.queryForObject("SELECT source_commit_sha FROM secret_run_scopes", String.class))
+                .isEqualTo(COMMIT);
+        assertThat(jdbc.queryForObject("""
+                SELECT rs.source_commit_sha FROM secret_occurrences o JOIN secret_run_scopes rs
+                  ON rs.run_id=o.last_seen_run_id AND rs.scope_id=o.scope_id AND rs.snapshot_approved_ref=o.source_context_ref
+                """, String.class)).isEqualTo(COMMIT);
         assertThat(
                         jdbc.queryForMap(
                                 "SELECT"

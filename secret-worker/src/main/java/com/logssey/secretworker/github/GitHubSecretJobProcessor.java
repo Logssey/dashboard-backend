@@ -298,7 +298,8 @@ WHERE job_id = ?
                         jdbc.update(
                                 """
 UPDATE secret_run_scopes SET collection_status = 'RUNNING', started_at = COALESCE(started_at, ?),
-    finished_at = NULL, object_count = 0, failure_code = NULL, exclusion_reasons = NULL
+    finished_at = NULL, object_count = 0, failure_code = NULL, exclusion_reasons = NULL,
+    source_commit_sha = NULL
 WHERE run_scope_id = ?
 """,
                                 utcNow(),
@@ -344,8 +345,10 @@ WHERE run_scope_id = ?
                                                         inspection,
                                                         scan,
                                                         Instant.now(), execution.observer(job, scope.id()));
-                                            jdbc.update("UPDATE secret_run_scopes SET object_count=COALESCE(object_count,0)+1 WHERE run_scope_id=?",
-                                                    scope.id());
+                                            // 발견 위치 링크를 검사 시점 파일에 고정하기 위해 읽은 커밋을 남긴다.
+                                            jdbc.update("UPDATE secret_run_scopes SET object_count=COALESCE(object_count,0)+1,"
+                                                            + "source_commit_sha=COALESCE(source_commit_sha,?) WHERE run_scope_id=?",
+                                                    commitSha(source), scope.id());
                                         });
                                 for (var candidate : inspection.awsCandidates()) {
                                     if (!validation.firstEncounter(
@@ -522,6 +525,13 @@ WHERE run_scope_id = ?
 
     private static OffsetDateTime utcNow() {
         return Instant.now().atOffset(ZoneOffset.UTC);
+    }
+
+    /** Only a well-formed SHA-1/SHA-256 commit id is stored; anything else is dropped, never guessed. */
+    static String commitSha(GitHubCollector.Source source) {
+        String sha = source == null || source.commitSha() == null ? null
+                : source.commitSha().toLowerCase(java.util.Locale.ROOT);
+        return sha != null && sha.matches("[0-9a-f]{40}(?:[0-9a-f]{24})?") ? sha : null;
     }
 
     static final class ValidationProgress {

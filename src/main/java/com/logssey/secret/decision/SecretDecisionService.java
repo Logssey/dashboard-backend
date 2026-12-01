@@ -195,8 +195,11 @@ public class SecretDecisionService {
                 return new Correction(rs.getLong("disposition_id"),rs.getLong("finding_id"),rs.getLong("decision_id"),
                     rs.getString("decision_source"),rs.getObject("reuse_expires_at",OffsetDateTime.class),recheck==null,recheck);
             },id);
+        String observedCommit=jdbc.query("SELECT "+SecretSourceDetails.OBSERVED_COMMIT_SQL+" FROM secret_occurrences o WHERE o.occurrence_id=?",
+            (rs,n)->rs.getString(1),id).stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
         var coordinates=SecretSourceDetails.describeObserved(text(row,"discovery_source"),text(row,"approved_ref"),
-            text(row,"source_context_ref"),text(row,"source_context_status"),text(row,"source_object_ref"),text(row,"location_key"));
+            text(row,"source_context_ref"),text(row,"source_context_status"),text(row,"source_object_ref"),text(row,"location_key"),
+            observedCommit);
         String label="AVAILABLE".equals(coordinates.get("status"))?coordinates.get("label").toString():
             com.logssey.secret.connection.SecretDisplayLabels.location(text(row,"safe_display_alias"),id);
         return new ReviewContext(number(row,"credential_set_id"),id,number(row,"connection_id"),number(row,"scope_id"),
