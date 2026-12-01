@@ -27,6 +27,10 @@ final class HelpAnswerFilter {
     private static final Pattern CODE_FENCE = Pattern.compile("(?m)^[ \\t]*```[^\\n]*\\n?");
     private static final double REPEAT_OVERLAP = 0.6;
     private static final int MIN_PAIRS_FOR_REPEAT = 15;
+    /** Sentence end inside a line: ".", "!" or "?" after a non-digit, then spaces (line breaks are kept as they are). */
+    private static final Pattern SENTENCE_END = Pattern.compile("(?<=[^\\d][.!?])[ \\t]+");
+    private static final double SENTENCE_REPEAT_OVERLAP = 0.7;
+    private static final int MIN_PAIRS_FOR_SENTENCE_REPEAT = 12;
 
     private HelpAnswerFilter() {
     }
@@ -95,7 +99,7 @@ final class HelpAnswerFilter {
         var kept = new ArrayList<String>();
         var keptPairs = new ArrayList<Set<String>>();
         for (String paragraph : paragraphs) {
-            String trimmed = paragraph.strip();
+            String trimmed = withoutRepeatedSentences(paragraph.strip());
             if (trimmed.isEmpty()) continue;
             Set<String> pairs = characterPairs(trimmed);
             boolean repeated = pairs.size() >= MIN_PAIRS_FOR_REPEAT
@@ -106,6 +110,28 @@ final class HelpAnswerFilter {
             keptPairs.add(pairs);
         }
         return String.join("\n\n", kept);
+    }
+
+    /**
+     * Inside one paragraph, drops a sentence that restates an earlier one (character-pair overlap of 70% or more,
+     * similar length), as when the model explains a step and then quotes the guide for the same step (design doc 18.14).
+     * A number like "2." at the start of a line is not a sentence end.
+     */
+    static String withoutRepeatedSentences(String paragraph) {
+        String[] sentences = SENTENCE_END.split(paragraph);
+        if (sentences.length < 2) return paragraph;
+        var kept = new ArrayList<String>();
+        var keptPairs = new ArrayList<Set<String>>();
+        for (String sentence : sentences) {
+            Set<String> pairs = characterPairs(sentence);
+            boolean repeated = pairs.size() >= MIN_PAIRS_FOR_SENTENCE_REPEAT
+                    && keptPairs.stream().anyMatch(earlier -> similarSize(earlier, pairs)
+                            && overlap(earlier, pairs) >= SENTENCE_REPEAT_OVERLAP);
+            if (repeated) continue;
+            kept.add(sentence);
+            keptPairs.add(pairs);
+        }
+        return kept.size() == sentences.length ? paragraph : String.join(" ", kept);
     }
 
     private static Set<String> characterPairs(String paragraph) {
