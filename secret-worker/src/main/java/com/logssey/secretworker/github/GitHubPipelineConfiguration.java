@@ -32,7 +32,8 @@ class GitHubPipelineConfiguration {
             com.logssey.secretworker.validation.GitHubPatValidator githubValidator,
             com.logssey.secretworker.validation.NotionTokenValidator notionValidator,
             org.springframework.beans.factory.ObjectProvider<GitHubRepositoryAccessSink>
-                    accessSinks) {
+                    accessSinks,
+            com.logssey.secretworker.access.AnonymousAccessProbe accessProbe) {
         return new GitHubSecretJobProcessor(
                 jdbc,
                 null,
@@ -50,6 +51,6 @@ class GitHubPipelineConfiguration {
                     var api = new GitHubRestClient();
                     return new GitHubCollector(api, new GitHubAppTokenProvider(material.appId(),
                             material.installationId(), material.privateKey(), api, java.time.Clock.systemUTC()));
-                });
+                }).withAccessProbe(accessProbe);
     }
 }
