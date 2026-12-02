@@ -290,7 +290,7 @@ SELECT EXISTS(SELECT 1 FROM secret_worker_heartbeats WHERE component='ASSESSMENT
 SELECT v.*,o.risk_evidence_revision,k.component_state,l.evidence_revision,l.created_at AS assessed_at,
 l.credential_revision AS assessment_credential_revision,k.credential_revision,l.scope_revision AS assessment_scope_revision,s.revision,
 e.created_at AS effective_at,ep.policy_version AS effective_policy,e.matched_rule_id AS effective_rule,
-e.override_expires_at,l.policy_id,coalesce(storage.policy_result='ALLOWED' AND NOT storage.requires_reassessment,false) AS current_storage_allowed,EXISTS(SELECT 1 FROM secret_severity_policies ap WHERE ap.policy_id=l.policy_id AND ap.state='ACTIVE') AS active_policy,
+e.override_expires_at,l.policy_id,l.reason_codes::text AS latest_reason_codes,e.reason_codes::text AS effective_reason_codes,coalesce(storage.policy_result='ALLOWED' AND NOT storage.requires_reassessment,false) AS current_storage_allowed,EXISTS(SELECT 1 FROM secret_severity_policies ap WHERE ap.policy_id=l.policy_id AND ap.state='ACTIVE') AS active_policy,
 (l.input_snapshot->>'evidenceValidUntil')::timestamptz<=clock_timestamp() AS expired_after_assessment,
 l.input_snapshot->>'applicabilityVersion' AS applicability_version
 FROM secret_occurrences o JOIN secret_credential_sets k USING(credential_set_id) JOIN secret_connection_scopes s USING(scope_id)
@@ -331,6 +331,7 @@ WHERE o.occurrence_id IN(:ids) AND
       latest.put("ruleId", metadata ? null : r.get("rule_id"));
       latest.put("policyVersion", r.get("policy_version"));
       latest.put("assessedAt", SecretRiskAssessmentStore.time(r.get("assessed_at")));
+      latest.put("provisional", !metadata && provisional(r.get("latest_reason_codes")));
       var effective = new LinkedHashMap<String, Object>();
       effective.put("assessmentId", r.get("effective_assessment_id"));
       effective.put(
@@ -340,6 +341,7 @@ WHERE o.occurrence_id IN(:ids) AND
       effective.put("ruleId", r.get("effective_rule"));
       effective.put("policyVersion", r.get("effective_policy"));
       effective.put("assessedAt", SecretRiskAssessmentStore.time(r.get("effective_at")));
+      effective.put("provisional", provisional(r.get("effective_reason_codes")));
       boolean expiredOverride = Boolean.TRUE.equals(r.get("override_expired"));
       boolean held =
           Boolean.TRUE.equals(r.get("held"))
@@ -375,6 +377,7 @@ WHERE o.occurrence_id IN(:ids) AND
       item.put("assessmentStatus", latest.get("assessmentStatus"));
       item.put("severity", latest.get("severity"));
       item.put("effectiveSeverity", effective.get("severity"));
+      item.put("provisional", effective.get("provisional"));
       item.put("held", held);
       item.put("unassessed", !metadata && (!eligible || Boolean.TRUE.equals(r.get("unassessed"))));
       result.put(n(r, "occurrence_id"), item);
@@ -480,6 +483,13 @@ WHERE o.occurrence_id IN(:ids) AND
             "SELECT count(*) FROM secret_severity_assessments WHERE occurrence_id=?",
             Long.class,
             occurrence));
+  }
+
+  /** 근거가 빈 채로 매긴 잠정 등급인지. 판정 결과의 이유 목록에 잠정 표시가 있으면 참 */
+  private boolean provisional(Object reasonCodes) {
+    if (reasonCodes == null) return false;
+    return store.json.readValue(reasonCodes.toString(), List.class)
+        .contains(SecretSeverityEngine.PROVISIONAL);
   }
 
   static long n(Map<String, Object> r, String key) {

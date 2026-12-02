@@ -78,10 +78,10 @@ final class SecretRiskAnalysisContext {
     var latest = objectMap(risk.get("latestAutomaticAssessment"));
     var explanation = new LinkedHashMap<String, Object>();
     String rule = Objects.toString(latest.get("ruleId"), "");
-    explanation.put("ruleId", rule.matches("R0[0-7]|R99") ? rule : null);
+    explanation.put("ruleId", rule.matches("R0[0-7]|R1[0-4]|R99") ? rule : null);
     explanation.put("policyVersion", code(latest.get("policyVersion"),
         Objects.toString(policy.get("policy_version"), "severity-v2")));
-    explanation.put("reasonCode", rule.matches("R0[0-7]|R99") ? "RULE_" + rule
+    explanation.put("reasonCode", rule.matches("R0[0-7]|R1[0-4]|R99") ? "RULE_" + rule
         : "INITIAL_ASSESSMENT_REQUIRED");
     var explainedInputs = new TreeMap<String, Object>();
     objectMap(risk.get("inputs")).forEach((key, value) -> {

@@ -23,8 +23,10 @@ class SecretSeverityAssessmentIntegrationTest extends SecretRiskEvidenceIntegrat
     jdbc.update("UPDATE secret_jobs SET status='SUCCEEDED',finished_at=clock_timestamp() WHERE job_id=?", job);
     var result = query.risk("security", occurrence);
     assertThat(part(result, "assessmentProcess")).containsEntry("status", "COMPLETED");
-    assertThat(part(result, "latestAutomaticAssessment")).containsEntry("ruleId", "R99");
-    assertThat(part(part(result,"riskExperience"),"summary")).containsEntry("severity", null);
+    assertThat(part(result, "latestAutomaticAssessment")).containsEntry("ruleId", "R11")
+        .containsEntry("provisional", true);
+    assertThat(part(part(result,"riskExperience"),"summary")).containsEntry("severity", "HIGH")
+        .containsEntry("provisional", true);
   }
 
   @org.junit.jupiter.params.ParameterizedTest
@@ -46,6 +48,59 @@ class SecretSeverityAssessmentIntegrationTest extends SecretRiskEvidenceIntegrat
     var result=query.risk("security",occurrence);
     assertThat(part(result,"latestAutomaticAssessment")).containsEntry("ruleId",rule).containsEntry("severity",severity);
     assertThat(part(part(result,"riskExperience"),"summary")).containsEntry("severity",severity).containsEntry("status","CURRENT");
+  }
+
+  @Test void severityV3GradesEveryNonNormalCombinationAndMarksOnlyIncompleteOnesProvisional() {
+    long policy = jdbc.queryForObject(
+        "SELECT policy_id FROM secret_severity_policies WHERE state='ACTIVE' AND policy_version='severity-v3'", Long.class);
+    var rules = store.rules(policy);
+    var engine = new SecretSeverityEngine();
+    int combinations = 0;
+    for (String exposure : SecretSeverityEngine.AXES.get("exposure"))
+      for (String range : SecretSeverityEngine.AXES.get("exposureRange"))
+        for (String credential : SecretSeverityEngine.AXES.get("credential"))
+          for (String impact : SecretSeverityEngine.AXES.get("impact"))
+            for (String abuse : SecretSeverityEngine.AXES.get("abuse"))
+              for (String validity : SecretSeverityEngine.AXES.get("validity")) {
+                combinations++;
+                var input = Map.of("exposure", exposure, "exposureRange", range, "credential", credential,
+                    "impact", impact, "abuse", abuse, "validity", validity);
+                var result = engine.evaluate(input, rules);
+                assertThat(result.ruleId()).as(input.toString()).isNotEqualTo("R99");
+                boolean incomplete = !"NORMAL".equals(exposure) && !"CONFIRMED".equals(abuse)
+                    && ("UNKNOWN".equals(exposure) || "UNKNOWN".equals(range)
+                        || "UNKNOWN".equals(impact) || "CANDIDATE".equals(credential));
+                assertThat(SecretSeverityEngine.provisional(result)).as(input.toString()).isEqualTo(incomplete);
+              }
+    assertThat(combinations).isEqualTo(3 * 3 * 2 * 5 * 2 * 4);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource({
+      // 진짜 키, 범위·권한 모름 -> 높음
+      "ABNORMAL,UNKNOWN,CONFIRMED,UNKNOWN,R11,HIGH",
+      // 진짜 키 + 공개 확정, 권한 모름 -> 높음
+      "ABNORMAL,BROAD,CONFIRMED,UNKNOWN,R11,HIGH",
+      // 진짜 키인지 불확실 -> 중간
+      "ABNORMAL,UNKNOWN,CANDIDATE,UNKNOWN,R10,MEDIUM",
+      // 범위 모르면 공개로 가정: 관리자 -> 긴급, 중요 -> 높음, 제한·최소 -> 중간
+      "ABNORMAL,UNKNOWN,CONFIRMED,ADMIN,R12,CRITICAL",
+      "ABNORMAL,UNKNOWN,CONFIRMED,IMPORTANT,R13,HIGH",
+      "ABNORMAL,UNKNOWN,CONFIRMED,LIMITED,R14,MEDIUM",
+      "ABNORMAL,UNKNOWN,CONFIRMED,MINIMAL,R14,MEDIUM",
+      // 보관 판정을 모르면 부적정과 같은 규칙
+      "UNKNOWN,BOUNDED,CONFIRMED,ADMIN,R03,HIGH",
+      "UNKNOWN,UNKNOWN,CONFIRMED,UNKNOWN,R11,HIGH"})
+  void severityV3ProvisionalTable(String exposure, String range, String credential, String impact,
+      String rule, String severity) {
+    long policy = jdbc.queryForObject(
+        "SELECT policy_id FROM secret_severity_policies WHERE state='ACTIVE' AND policy_version='severity-v3'", Long.class);
+    var result = new SecretSeverityEngine().evaluate(Map.of("exposure", exposure, "exposureRange", range,
+        "credential", credential, "impact", impact, "abuse", "NOT_CONFIRMED", "validity", "UNCHECKED"),
+        store.rules(policy));
+    assertThat(result.ruleId()).isEqualTo(rule);
+    assertThat(result.severity()).isEqualTo(severity);
+    assertThat(result.reasons()).contains(SecretSeverityEngine.PROVISIONAL);
   }
 
   @Test void aSupersededExpiredFactDoesNotCreateAnEndlessCurrentQuestion() {
@@ -150,7 +205,8 @@ FROM secret_severity_assessments WHERE assessment_id=?
     jdbc.update("UPDATE secret_connection_scopes SET revision=revision+1 WHERE scope_id=1");
     evaluate();
     var summary = part(part(query.risk("security", occurrence), "riskExperience"), "summary");
-    assertThat(summary).containsEntry("severity", "HIGH").containsEntry("automaticSeverity", null).containsEntry("held", true);
+    assertThat(summary).containsEntry("severity", "HIGH").containsEntry("automaticSeverity", "HIGH")
+        .containsEntry("held", false).containsEntry("provisional", true);
   }
 
   @BeforeAll
@@ -172,6 +228,9 @@ FROM secret_severity_assessments WHERE assessment_id=?
         "UPDATE secret_severity_policies SET"
             + " permission_mapping_manifest=permission_mapping_manifest||'{\"incidentObservers\":[\"fixture-incident-v1\"]}'::jsonb");
     jdbc.update("UPDATE secret_severity_policies SET state='ACTIVE'");
+    jdbc.execute(
+        Files.readString(
+            Path.of("src/main/resources/db/migration/V78__secret_severity_v3_provisional.sql")));
     jdbc.update("UPDATE secret_occurrences SET risk_evidence_revision=0");
     jdbc.update("DELETE FROM secret_jobs WHERE kind='ASSESS'");
     store = new SecretRiskAssessmentStore(jdbc);
@@ -221,9 +280,10 @@ FROM secret_severity_assessments WHERE assessment_id=?
     evaluate();
     var risk = query.risk("security", occurrence);
     assertThat(risk)
-        .containsEntry("assessmentStatus", "UNASSESSED")
+        .containsEntry("assessmentStatus", "ASSESSED")
+        .containsEntry("provisional", true)
         .containsEntry("nextAction", "RECONFIRM_EXPOSURE_DECISION");
-    assertThat(((Map<?, ?>) risk.get("latestAutomaticAssessment")).get("ruleId")).isEqualTo("R99");
+    assertThat(((Map<?, ?>) risk.get("latestAutomaticAssessment")).get("ruleId")).isEqualTo("R11");
     assertThat(risk.get("missingReasonCodes").toString())
         .contains("LEGACY_EXPOSURE_SCOPE_UNVERSIONED", "EXPOSURE_RECONFIRMATION_REQUIRED");
     var legacy = (Map<?, ?>) risk.get("legacyExposureAssessment");
@@ -410,21 +470,22 @@ VALUES(1,?,?,'FIXTURE_IDENTITY','1','FIXTURE_IDENTITY',now(),now(),now(),'VALID'
   }
 
   @Test
-  void seedAndDbOnlyAssessmentReproduceHighAndHoldWhenEvidenceBecomesUnknown() {
-    assertThat(jdbc.queryForObject("SELECT count(*) FROM secret_severity_rules", Long.class))
-        .isEqualTo(9);
+  void seedAndDbOnlyAssessmentReproduceCriticalAndHoldProvisionalDowngrade() {
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM secret_severity_rules r JOIN"
+        + " secret_severity_policies p USING(policy_id) WHERE p.state='ACTIVE'", Long.class))
+        .isEqualTo(14);
     exposure("ABNORMAL", 1);
     submit(
         "ACCESS_SCOPE",
         Map.of(
             "audienceClass",
-            "BOUNDED",
+            "BROAD",
             "coverageStatus",
             "COMPLETE",
             "publicAccessConfirmed",
-            false,
+            true,
             "boundedPrincipalCount",
-            2));
+            0));
     submit(
         "ASSET_CLASSIFICATION",
         Map.of("environment", "PROD", "sensitive", true, "important", true, "testOnly", false));
@@ -452,7 +513,7 @@ VALUES(1,?,?,'FIXTURE_IDENTITY','1','FIXTURE_IDENTITY',now(),now(),now(),'VALID'
                 "SELECT matched_rule_id FROM secret_severity_assessments WHERE assessment_id=?",
                 String.class,
                 first))
-        .isEqualTo("R03");
+        .isEqualTo("R02");
     service.decide(
         "security",
         occurrence,
@@ -465,9 +526,10 @@ VALUES(1,?,?,'FIXTURE_IDENTITY','1','FIXTURE_IDENTITY',now(),now(),now(),'VALID'
                 "SELECT matched_rule_id FROM secret_severity_assessments WHERE assessment_id=?",
                 String.class,
                 second))
-        .isEqualTo("R99");
+        .isEqualTo("R11");
     var projected = query.occurrenceRisks(1, List.of(occurrence)).get(occurrence);
-    assertThat(projected.get("effectiveSeverity")).isEqualTo("HIGH");
+    assertThat(projected.get("severity")).isEqualTo("HIGH");
+    assertThat(projected.get("effectiveSeverity")).isEqualTo("CRITICAL");
     assertThat(projected.get("held")).isEqualTo(true);
     assertThat(
             jdbc.queryForObject(
@@ -511,7 +573,7 @@ VALUES(1,?,?,'FIXTURE_IDENTITY','1','FIXTURE_IDENTITY',now(),now(),now(),'VALID'
                 "SELECT matched_rule_id FROM secret_severity_assessments WHERE assessment_id=?",
                 String.class,
                 conflict))
-        .isEqualTo("R99");
+        .isEqualTo("R01");
     assertThat(query.risk("security", occurrence).get("effectiveSeverity")).isEqualTo("CRITICAL");
     assertThat(store.json.writeValueAsString(query.risk("security", occurrence)))
         .contains("EXPOSURE_INCIDENT_CONFLICT")
@@ -683,7 +745,7 @@ VALUES(1,?,?,'FIXTURE_IDENTITY','1','FIXTURE_IDENTITY',now(),now(),now(),'VALID'
     assertThat(part(context, "permissions").get("evidenceIds").toString()).contains(Long.toString(permission));
     assertThat(part(context, "asset")).containsEntry("status", "CLASSIFIED")
         .containsEntry("environment", "PROD");
-    assertThat(part(context, "explanation")).containsEntry("policyVersion", "severity-v2")
+    assertThat(part(context, "explanation")).containsEntry("policyVersion", "severity-v3")
         .containsEntry("ruleId", "R03").containsEntry("reasonCode", "RULE_R03")
         .containsEntry("assessmentCurrent", true);
     assertThat(risk).containsEntry("severity", "HIGH");
@@ -767,8 +829,9 @@ VALUES('ASSERTION','ACCESS_SCOPE',?,1,1,'MANUAL','MANUAL_SUBMITTED',
     assertThat(jdbc.queryForObject("SELECT count(*) FROM secret_risk_evidence WHERE evidence_id IN(?,?) AND record_kind='ASSERTION'", Long.class, classification, permission)).isEqualTo(2);
     evaluate();
     var risk = query.risk("security", occurrence);
-    assertThat(risk).containsEntry("assessmentStatus", "UNASSESSED")
-        .containsEntry("effectiveSeverity", "HIGH").containsEntry("held", true);
+    assertThat(risk).containsEntry("assessmentStatus", "ASSESSED")
+        .containsEntry("effectiveSeverity", "HIGH").containsEntry("held", false)
+        .containsEntry("provisional", true);
     assertThat(part(context(risk), "permissions")).containsEntry("status", "UNKNOWN")
         .containsEntry("capabilities", List.of());
     assertThat(part(context(risk), "asset")).containsEntry("assetId", nextAsset)

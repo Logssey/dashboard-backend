@@ -337,7 +337,8 @@ ORDER BY CASE e.kind WHEN 'ASSET_CLASSIFICATION' THEN 0 ELSE 1 END,e.evidence_id
         new SecretSeverityEngine()
             .evaluate((Map<String, String>) snap.get("inputs"), rules(number(policy, "policy_id")));
     var reasons = new TreeSet<>(result.reasons());
-    if ("R99".equals(result.ruleId())) reasons.addAll((List<String>) snap.get("normalizerReasons"));
+    if ("R99".equals(result.ruleId()) || SecretSeverityEngine.provisional(result))
+      reasons.addAll((List<String>) snap.get("normalizerReasons"));
     snap.put("preConflictInputs", snap.get("inputs"));
     snap.put("inputs", new TreeMap<>(result.inputs()));
     byte[] digest = digest(canonical(snap));
@@ -558,7 +559,8 @@ WITH RECURSIVE chain AS(
                 (Map<String, String>) snap.getOrDefault("preConflictInputs", snap.get("inputs")),
                 rules(number(row, "policy_id")));
     var reasons = new TreeSet<>(result.reasons());
-    if ("R99".equals(result.ruleId())) reasons.addAll((List<String>) snap.get("normalizerReasons"));
+    if ("R99".equals(result.ruleId()) || SecretSeverityEngine.provisional(result))
+      reasons.addAll((List<String>) snap.get("normalizerReasons"));
     return result.ruleId().equals(row.get("matched_rule_id"))
         && result.status().equals(row.get("assessment_status"))
         && Objects.equals(result.severity(), row.get("severity"))

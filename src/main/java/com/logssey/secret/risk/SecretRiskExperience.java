@@ -36,13 +36,14 @@ final class SecretRiskExperience {
         : !eligible ? "STALE" : Boolean.TRUE.equals(risk.get("unassessed")) ? "UNASSESSED" : "CURRENT";
     String rule = Objects.toString(latest.get("ruleId"), "");
     String summaryReason = metadata ? "METADATA_ONLY" : latest.get("assessmentId") == null ? "INITIAL_ASSESSMENT_REQUIRED"
-        : !eligible ? "STALE_EVIDENCE" : rule.matches("R0[0-7]|R99") ? "RULE_" + rule : "INITIAL_ASSESSMENT_REQUIRED";
+        : !eligible ? "STALE_EVIDENCE" : rule.matches("R0[0-7]|R1[0-4]|R99") ? "RULE_" + rule : "INITIAL_ASSESSMENT_REQUIRED";
     var summary = new LinkedHashMap<String, Object>();
     summary.put("status", summaryStatus); summary.put("reasonCode", summaryReason);
     summary.put("ruleId", latest.get("ruleId"));
     summary.put("severity", effective.get("severity"));
     summary.put("automaticSeverity", latest.get("severity"));
     summary.put("held", Boolean.TRUE.equals(effective.get("held")));
+    summary.put("provisional", Boolean.TRUE.equals(effective.get("provisional")));
     var criteria = new ArrayList<Map<String, Object>>();
     var missing = new ArrayList<Map<String, Object>>();
     boolean allowed = "NORMAL".equals(inputs.get("exposure")) && !conflict;
