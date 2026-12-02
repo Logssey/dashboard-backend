@@ -27,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 class SecretOverviewProjectionIntegrationTest {
   static final SecretTestPostgres DB=new SecretTestPostgres();
   static JdbcTemplate jdbc; static DataSourceTransactionManager tm;
-  SecretOverviewProjection projection; OverviewService overview; SecretClosureService closure;
+  SecretOverviewProjection projection; OverviewService overview; SecretClosureService closure; SecretRiskQueryService risk;
   long security,connection,scope;
   @BeforeAll static void start() {
     DB.start(); var ds=new DriverManagerDataSource(DB.getJdbcUrl(),DB.getUsername(),DB.getPassword());
@@ -41,7 +41,7 @@ class SecretOverviewProjectionIntegrationTest {
     var access=new SecretAccessService(jdbc);
     var snapshots=new SecretReadSnapshots(jdbc,JsonMapper.builder().build());
     var workflow=new SecretLocationWorkflow(jdbc,access,new SecretCommandExecutor(jdbc,tm),snapshots);
-    var risk=mock(SecretRiskQueryService.class);
+    risk=mock(SecretRiskQueryService.class);
     when(risk.occurrenceRisks(anyLong(),anyCollection())).thenReturn(Map.of());
     closure=mock(SecretClosureService.class);
     projection=new SecretOverviewProjection(access,new SecretLocationRepository(jdbc),workflow,risk,closure);
@@ -156,6 +156,40 @@ class SecretOverviewProjectionIntegrationTest {
     assertThat(chapter.verdict().title()).isNotBlank();
     // 결론이 검사 신뢰도를 말하므로 0건 안내를 반복하지 않는다 (여기서는 1건이라 원래도 없음)
     assertThat(chapter.note()).isNull();
+    assertThat(chapter.toString()).doesNotContain("private-path");
+  }
+  @Test void secretReportShowsProvisionalGradesOutsideProductionApartFromOperationalCounts() {
+    grantGlobal();
+    long productionCase=fixture(connection,scope,"PRODUCTION");
+    long unclassifiedConnection=connection();
+    long unclassifiedCase=fixture(unclassifiedConnection,scope(unclassifiedConnection,"UNCLASSIFIED"),"UNCLASSIFIED");
+    long testConnection=connection();
+    long testCase=fixture(testConnection,scope(testConnection,"TEST"),"TEST");
+    // 모든 위치가 severity-v3 잠정 High 로 평가된 상태
+    when(risk.occurrenceRisks(anyLong(),anyCollection())).thenAnswer(call -> {
+      var result=new HashMap<Long,Map<String,Object>>();
+      for (Object id : (Collection<?>) call.getArgument(1)) result.put((Long) id, Map.of(
+          "latestAutomaticAssessment", Map.of("assessmentStatus","ASSESSED","severity","HIGH"),
+          "effectiveAssessment", Map.of("severity","HIGH","held",false,"provisional",true)));
+      return result;
+    });
+    assertThat(projection.read("security","ALL").cases()).hasSize(3).allSatisfy(c -> {
+      assertThat(c.severity()).isEqualTo("HIGH");
+      assertThat(c.provisional()).isTrue();
+    });
+    assertThat(projection.readOutsideProduction("security","ALL").cases()).extracting(SecretOverviewProjection.Case::id)
+        .containsExactlyInAnyOrder(unclassifiedCase,testCase);
+
+    var chapter=new SecretReportChapterProvider(new SecretAccessService(jdbc),projection)
+        .chapter(OffsetDateTime.now().minusDays(1),OffsetDateTime.now().plusDays(1),"security");
+    assertThat(chapter.headline()).isEqualTo("운영 기준 조치 검토 1건 (잠정 1건) · 미평가 0건");
+    assertThat(chapter.severityCounts()).containsEntry("HIGH",1L);
+    assertThat(chapter.findings()).singleElement().satisfies(f -> assertThat(f.title()).endsWith("(잠정)"));
+    var outside=chapter.signals().stream().filter(x -> x.label().equals("운영 외 출처의 위험도 판정")).findFirst().orElseThrow();
+    assertThat(outside.found()).isTrue();
+    assertThat(outside.count()).isEqualTo(2);
+    assertThat(outside.origins()).isEqualTo("테스트 1 · 미분류 1");
+    assertThat(outside.meaning()).startsWith("High 2건(잠정 2).");
     assertThat(chapter.toString()).doesNotContain("private-path");
   }
   @Test void testOnlyObservationCannotGenerateAProductionReport() {
