@@ -12,6 +12,39 @@ public final class SecretRiskAssessmentStore {
   public final JdbcTemplate jdbc;
   public final JsonMapper json = JsonMapper.builder().findAndAddModules().build();
 
+  static final String IMPACT_ESTIMATED_PREFIX = "IMPACT_ESTIMATED_";
+
+  /** Team table: these key types reach important resources even without permission evidence. */
+  static String impactEstimateReason(Object credentialType) {
+    if (!(credentialType instanceof String type)) return null;
+    return switch (type) {
+      case "AWS_ACCESS_KEY_PAIR", "AWS_TEMPORARY_CREDENTIALS", "AWS_ACCESS_KEY_ID" ->
+          IMPACT_ESTIMATED_PREFIX + "AWS_KEY";
+      case "GITHUB_CLASSIC_PAT", "GITHUB_FINE_GRAINED_PAT", "GITHUB_PAT" ->
+          IMPACT_ESTIMATED_PREFIX + "GITHUB_PAT";
+      case "NOTION_TOKEN", "NOTION_CONNECTION_TOKEN" -> IMPACT_ESTIMATED_PREFIX + "NOTION_TOKEN";
+      default -> null;
+    };
+  }
+
+  /**
+   * Reasons stored with an assessment. An impact estimated from the key type is not a confirmed
+   * fact, so the grade it produces stays provisional.
+   */
+  static TreeSet<String> finalReasons(SecretSeverityEngine.Result result, List<String> normalizer) {
+    var reasons = new TreeSet<>(result.reasons());
+    if ("R99".equals(result.ruleId()) || SecretSeverityEngine.provisional(result))
+      reasons.addAll(normalizer);
+    for (String code : normalizer)
+      if (code.startsWith(IMPACT_ESTIMATED_PREFIX)) {
+        reasons.add(code);
+        if ("ASSESSED".equals(result.status())
+            && !"CONFIRMED".equals(result.inputs().get("abuse")))
+          reasons.add(SecretSeverityEngine.PROVISIONAL);
+      }
+    return reasons;
+  }
+
   public SecretRiskAssessmentStore(JdbcTemplate jdbc) {
     this.jdbc = jdbc;
   }
@@ -267,6 +300,13 @@ ORDER BY CASE e.kind WHEN 'ASSET_CLASSIFICATION' THEN 0 ELSE 1 END,e.evidence_id
         default -> {}
       }
     }
+    // Without any access evidence, use the range the collector recorded for this location:
+    // the anonymous outside probe for GitHub/Notion, and BOUNDED for S3 by team decision.
+    // Any access evidence (even one not accepted yet) keeps the evidence rules in charge.
+    if (ranges.isEmpty()
+        && evidence.stream().noneMatch(e -> "ACCESS_SCOPE".equals(e.get("kind")))
+        && Set.of("BROAD", "BOUNDED").contains(o.get("exposure_range")))
+      ranges.add((String) o.get("exposure_range"));
     if (ranges.size() == 1) input.put("exposureRange", ranges.iterator().next());
     else if (ranges.size() > 1) {
       reasons.add("CONFLICTING_EVIDENCE"); reasons.add("ACCESS_EVIDENCE_CONFLICT");
@@ -288,6 +328,13 @@ ORDER BY CASE e.kind WHEN 'ASSET_CLASSIFICATION' THEN 0 ELSE 1 END,e.evidence_id
       if ((!"MINIMAL".equals(impact) || minimalAssets)) input.put("impact", impact);
       else { reasons.add("CONFLICTING_EVIDENCE"); reasons.add("ASSET_CLASSIFICATION_CONFLICT"); }
     } else if (!impacts.isEmpty()) reasons.add("ASSET_CLASSIFICATION_UNKNOWN");
+    // No permission evidence at all: estimate the impact from the key type (team table).
+    // Unclassified strings stay UNKNOWN and get no extra record.
+    String estimate = impactEstimateReason(o.get("credential_type"));
+    if (impacts.isEmpty() && "UNKNOWN".equals(input.get("impact")) && estimate != null) {
+      input.put("impact", "IMPORTANT");
+      reasons.add(estimate);
+    }
     if (abuse.contains(true)) {
       input.put("abuse", "CONFIRMED");
       if (!exposure.isEmpty() && "NORMAL".equals(exposure.getFirst().get("decision")))
@@ -336,9 +383,7 @@ ORDER BY CASE e.kind WHEN 'ASSET_CLASSIFICATION' THEN 0 ELSE 1 END,e.evidence_id
     var result =
         new SecretSeverityEngine()
             .evaluate((Map<String, String>) snap.get("inputs"), rules(number(policy, "policy_id")));
-    var reasons = new TreeSet<>(result.reasons());
-    if ("R99".equals(result.ruleId()) || SecretSeverityEngine.provisional(result))
-      reasons.addAll((List<String>) snap.get("normalizerReasons"));
+    var reasons = finalReasons(result, (List<String>) snap.get("normalizerReasons"));
     snap.put("preConflictInputs", snap.get("inputs"));
     snap.put("inputs", new TreeMap<>(result.inputs()));
     byte[] digest = digest(canonical(snap));
@@ -558,9 +603,7 @@ WITH RECURSIVE chain AS(
             .evaluate(
                 (Map<String, String>) snap.getOrDefault("preConflictInputs", snap.get("inputs")),
                 rules(number(row, "policy_id")));
-    var reasons = new TreeSet<>(result.reasons());
-    if ("R99".equals(result.ruleId()) || SecretSeverityEngine.provisional(result))
-      reasons.addAll((List<String>) snap.get("normalizerReasons"));
+    var reasons = finalReasons(result, (List<String>) snap.get("normalizerReasons"));
     return result.ruleId().equals(row.get("matched_rule_id"))
         && result.status().equals(row.get("assessment_status"))
         && Objects.equals(result.severity(), row.get("severity"))
