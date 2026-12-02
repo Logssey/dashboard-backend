@@ -23,10 +23,51 @@ class SecretSeverityAssessmentIntegrationTest extends SecretRiskEvidenceIntegrat
     jdbc.update("UPDATE secret_jobs SET status='SUCCEEDED',finished_at=clock_timestamp() WHERE job_id=?", job);
     var result = query.risk("security", occurrence);
     assertThat(part(result, "assessmentProcess")).containsEntry("status", "COMPLETED");
-    assertThat(part(result, "latestAutomaticAssessment")).containsEntry("ruleId", "R11")
+    // The fixture is a GitHub PAT: without permission evidence its impact is estimated from the
+    // key type (IMPORTANT), so the range-unknown rule R13 matches and the grade stays provisional.
+    assertThat(part(result, "latestAutomaticAssessment")).containsEntry("ruleId", "R13")
         .containsEntry("provisional", true);
     assertThat(part(part(result,"riskExperience"),"summary")).containsEntry("severity", "HIGH")
         .containsEntry("provisional", true);
+  }
+
+  @Test void impactIsEstimatedFromTheKeyTypeAndShownAsAnEstimate() {
+    evaluate();
+    var risk = query.risk("security", occurrence);
+    assertThat(risk.get("missingReasonCodes").toString())
+        .contains("IMPACT_ESTIMATED_GITHUB_PAT", SecretSeverityEngine.PROVISIONAL);
+    var impact = criterion(risk, "impact");
+    assertThat(impact).containsEntry("value", "IMPORTANT").containsEntry("status", "ESTIMATED");
+    assertThat(impact.get("reasonCodes").toString()).contains("IMPACT_ESTIMATED_GITHUB_PAT");
+    assertThat(risk.get("missingReasonCodes").toString()).doesNotContain("IMPACT_UNKNOWN");
+  }
+
+  @Test void unclassifiedKeyTypeKeepsImpactUnknownWithoutAnEstimate() {
+    jdbc.update("UPDATE secret_credential_sets SET credential_type='GENERIC_HIGH_ENTROPY'");
+    evaluate();
+    var risk = query.risk("security", occurrence);
+    assertThat(((Map<?, ?>) risk.get("latestAutomaticAssessment")).get("ruleId")).isEqualTo("R11");
+    assertThat(risk.get("missingReasonCodes").toString()).doesNotContain("IMPACT_ESTIMATED_");
+    assertThat(criterion(risk, "impact")).containsEntry("value", "UNKNOWN");
+  }
+
+  @Test void collectorRangeIsUsedOnlyWithoutAccessEvidence() {
+    jdbc.update("UPDATE secret_occurrences SET exposure_range='BOUNDED' WHERE occurrence_id=?", occurrence);
+    evaluate();
+    var risk = query.risk("security", occurrence);
+    assertThat(((Map<?, ?>) risk.get("latestAutomaticAssessment")).get("ruleId")).isEqualTo("R04");
+    assertThat(criterion(risk, "exposureRange")).containsEntry("value", "BOUNDED");
+    submit("ACCESS_SCOPE", Map.of("audienceClass", "BROAD", "coverageStatus", "COMPLETE",
+        "publicAccessConfirmed", true, "boundedPrincipalCount", 0));
+    evaluate();
+    assertThat(criterion(query.risk("security", occurrence), "exposureRange")).containsEntry("value", "BROAD");
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> criterion(Map<String, Object> risk, String axis) {
+    var criteria = (List<?>) ((Map<?, ?>) risk.get("riskExperience")).get("criteria");
+    return criteria.stream().map(c -> (Map<String, Object>) c).filter(c -> axis.equals(c.get("axis")))
+        .findFirst().orElseThrow();
   }
 
   @org.junit.jupiter.params.ParameterizedTest
@@ -283,7 +324,7 @@ FROM secret_severity_assessments WHERE assessment_id=?
         .containsEntry("assessmentStatus", "ASSESSED")
         .containsEntry("provisional", true)
         .containsEntry("nextAction", "RECONFIRM_EXPOSURE_DECISION");
-    assertThat(((Map<?, ?>) risk.get("latestAutomaticAssessment")).get("ruleId")).isEqualTo("R11");
+    assertThat(((Map<?, ?>) risk.get("latestAutomaticAssessment")).get("ruleId")).isEqualTo("R13");
     assertThat(risk.get("missingReasonCodes").toString())
         .contains("LEGACY_EXPOSURE_SCOPE_UNVERSIONED", "EXPOSURE_RECONFIRMATION_REQUIRED");
     var legacy = (Map<?, ?>) risk.get("legacyExposureAssessment");
@@ -526,7 +567,7 @@ VALUES(1,?,?,'FIXTURE_IDENTITY','1','FIXTURE_IDENTITY',now(),now(),now(),'VALID'
                 "SELECT matched_rule_id FROM secret_severity_assessments WHERE assessment_id=?",
                 String.class,
                 second))
-        .isEqualTo("R11");
+        .isEqualTo("R04"); // permission retracted: impact estimated from the key type
     var projected = query.occurrenceRisks(1, List.of(occurrence)).get(occurrence);
     assertThat(projected.get("severity")).isEqualTo("HIGH");
     assertThat(projected.get("effectiveSeverity")).isEqualTo("CRITICAL");

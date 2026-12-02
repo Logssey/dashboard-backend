@@ -58,6 +58,7 @@ final class SecretRiskExperience {
         if ((axis.equals("exposure") && (code.contains("EXPOSURE") || code.equals("ACCESS_POLICY_CONFLICT")))
             || (unknown && axis.equals("exposureRange") && (code.contains("ACCESS") || code.contains("SOURCE_REVISION")))
             || (unknown && axis.equals("impact") && (code.contains("PERMISSION") || code.contains("IDENTITY") || code.contains("ASSET")))
+            || (axis.equals("impact") && code.startsWith("IMPACT_ESTIMATED_"))
             || (axis.equals("abuse") && code.contains("INCIDENT"))) relevantReasons.add(code);
       if (unknown && context.get("excludedEvidence") instanceof List<?> exclusions)
         for (Object excluded : exclusions) {
@@ -75,6 +76,8 @@ final class SecretRiskExperience {
       }
       if (relevantReasons.stream().anyMatch(s -> s.contains("CONFLICT"))) status = "CONFLICT";
       else if (unknown && relevantReasons.contains("STALE_EVIDENCE")) status = "STALE";
+      else if (axis.equals("impact") && relevantReasons.stream().anyMatch(s -> s.startsWith("IMPACT_ESTIMATED_")))
+        status = "ESTIMATED";
       var row = new LinkedHashMap<String, Object>();
       row.put("axis", axis); row.put("label", LABELS.get(index)); row.put("value", value); row.put("status", status);
       row.put("reasonCodes", relevantReasons);
