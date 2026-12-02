@@ -285,4 +285,79 @@ class ReportServiceTest {
         assertThatThrownBy(() -> service.list("nobody"))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.errorCode()).isEqualTo(ErrorCode.FORBIDDEN));
     }
+
+    /** 열 때마다 현재 값을 돌려주는 시크릿 장. grade 를 바꾸면 다음 보기에 반영된다 */
+    private ReportChapterProvider liveSecret(AtomicReference<String> grade, java.util.concurrent.atomic.AtomicInteger calls,
+                                             java.util.concurrent.atomic.AtomicBoolean fail) {
+        return new ReportChapterProvider() {
+            public ReportPart part() {
+                return ReportPart.SECRET;
+            }
+
+            public ReportChapter chapter(OffsetDateTime from, OffsetDateTime to, String loginId) {
+                calls.incrementAndGet();
+                if (fail.get()) throw new ApiException(ErrorCode.EVIDENCE_REQUIRED);
+                var finding = new ReportFinding("SECRET-F1", "시크릿 노출 의심 항목 1", grade.get(), "조치 검토 필요", null, null,
+                        "근거", null, null, false, null, "노출 의심 시크릿 검토 및 교체", "/secrets");
+                return new ReportChapter(ReportPart.SECRET, OffsetDateTime.now(), "운영 기준 " + grade.get(), "항목", null,
+                        List.of(), java.util.Map.of(grade.get(), 1L), List.of(finding), List.of(), List.of(), List.of(),
+                        null, null, null);
+            }
+        };
+    }
+
+    @Test
+    void 시크릿_리포트는_열_때마다_최신_값으로_다시_계산해_저장한다() {
+        var grade = new AtomicReference<>("HIGH");
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var service = service(liveSecret(grade, calls, new java.util.concurrent.atomic.AtomicBoolean()));
+        long id = service.create(request(null, List.of("SECRET"), "참고"), "admin").reportIds().getFirst();
+        service.adviseFinding(id, "SECRET-F1", "admin");
+
+        var same = service.get(id, "admin");
+        assertThat(same.live()).isTrue();
+        assertThat(same.content().overview().headline()).isEqualTo("운영 기준 HIGH");
+        assertThat(same.findingAdvice()).containsKey("SECRET-F1");
+
+        grade.set("MEDIUM");
+        var changed = service.get(id, "admin");
+        assertThat(calls).hasValue(3);
+        assertThat(changed.content().overview().headline()).isEqualTo("운영 기준 MEDIUM");
+        assertThat(changed.content().vulnerabilities().severityCounts()).containsEntry("MEDIUM", 1L).doesNotContainKey("HIGH");
+        // 항목 내용이 바뀌면 예전 값으로 만든 AI 대응 방법은 지우고, 전체 AI 추천은 처음 만든 것을 그대로 둔다
+        assertThat(changed.findingAdvice()).doesNotContainKey("SECRET-F1");
+        assertThat(changed.content().remediation().advice().points()).containsExactly("IMDSv2 강제부터");
+        assertThat(changed.content().name()).isEqualTo(same.content().name());
+        // 인쇄도 마지막으로 연 값이다
+        String html = new String(service.print(id, "admin").content(), StandardCharsets.UTF_8);
+        assertThat(html).contains("운영 기준 MEDIUM").contains("계산 시각").contains("열 때마다 최신 값으로 다시 계산");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM report_audit_events WHERE report_id = ? AND event_type = 'VIEWED'",
+                Long.class, id)).isEqualTo(2L);
+    }
+
+    @Test
+    void 시크릿_리포트를_다시_계산할_수_없으면_저장된_스냅샷을_보여_준다() {
+        var fail = new java.util.concurrent.atomic.AtomicBoolean();
+        var service = service(liveSecret(new AtomicReference<>("HIGH"), new java.util.concurrent.atomic.AtomicInteger(), fail));
+        long id = service.create(request(null, List.of("SECRET"), null), "admin").reportIds().getFirst();
+        fail.set(true);
+
+        var detail = service.get(id, "admin");
+        assertThat(detail.live()).isFalse();
+        assertThat(detail.content().overview().headline()).isEqualTo("운영 기준 HIGH");
+    }
+
+    @Test
+    void 시크릿이_아닌_리포트는_열어도_만든_시각의_스냅샷이다() {
+        var service = service();
+        long id = service.create(request(null, List.of("IAC"), null), "admin").reportIds().getFirst();
+        var before = service.get(id, "admin");
+
+        jdbc.update("DELETE FROM iac_attack_paths");
+        var after = service.get(id, "admin");
+        assertThat(after.live()).isFalse();
+        assertThat(after.content().vulnerabilities().findings()).isEqualTo(before.content().vulnerabilities().findings());
+        String html = new String(service.print(id, "admin").content(), StandardCharsets.UTF_8);
+        assertThat(html).contains("생성 시각").doesNotContain("계산 시각");
+    }
 }

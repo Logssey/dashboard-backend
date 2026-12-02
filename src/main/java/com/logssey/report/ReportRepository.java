@@ -66,6 +66,19 @@ public class ReportRepository {
         return deleted;
     }
 
+    /** 다시 계산한 본문으로 바꾼다. 만든 사람·시각(created_at)과 기록은 그대로 둔다. 지운 리포트면 false */
+    boolean updateContent(long reportId, ReportContent content) {
+        return jdbc.update("UPDATE report_snapshots SET content = ?::jsonb WHERE report_id = ? AND deleted_at IS NULL",
+                mapper.writeValueAsString(content), reportId) == 1;
+    }
+
+    /** 내용이 바뀌었거나 사라진 항목의 AI 대응 방법을 지운다 (다시 누르면 새 값으로 만든다) */
+    void deleteFindingAdvice(long reportId, java.util.Collection<String> findingIds) {
+        for (String id : findingIds) {
+            jdbc.update("DELETE FROM report_finding_advice WHERE report_id = ? AND finding_id = ?", reportId, id);
+        }
+    }
+
     /** 리포트에 붙은 건별 AI 대응 방법 (finding ID → 대응 방법) */
     java.util.Map<String, ReportAdvice> findingAdvice(long reportId) {
         java.util.Map<String, ReportAdvice> result = new java.util.LinkedHashMap<>();

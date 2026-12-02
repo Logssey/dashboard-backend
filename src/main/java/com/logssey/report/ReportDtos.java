@@ -30,7 +30,14 @@ public final class ReportDtos {
                            Long critical, long overdue, boolean connected, OffsetDateTime createdAt, String createdBy) {
     }
 
-    /** findingAdvice: 취약점별로 이미 만든 AI 대응 방법 (finding ID → 대응 방법) */
-    public record Detail(long reportId, ReportContent content, java.util.Map<String, ReportAdvice> findingAdvice) {
+    /**
+     * findingAdvice: 취약점별로 이미 만든 AI 대응 방법 (finding ID → 대응 방법)
+     * live: 이번에 열면서 최신 값으로 다시 계산했다 (false 면 저장된 스냅샷 그대로)
+     */
+    public record Detail(long reportId, ReportContent content, java.util.Map<String, ReportAdvice> findingAdvice,
+                         boolean live) {
+        public Detail(long reportId, ReportContent content, java.util.Map<String, ReportAdvice> findingAdvice) {
+            this(reportId, content, findingAdvice, false);
+        }
     }
 }

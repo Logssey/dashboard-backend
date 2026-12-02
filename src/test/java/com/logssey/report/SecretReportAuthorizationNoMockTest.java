@@ -67,6 +67,13 @@ class SecretReportAuthorizationNoMockTest {
             return id;
         }
         @Override boolean softDelete(long id, long userId) { deletes++; return rows.remove(id) != null; }
+        @Override boolean updateContent(long id, ReportContent content) {
+            var row = rows.get(id);
+            if (row == null) return false;
+            rows.put(id, new Row(id, row.part(), row.name(), row.periodFrom(), row.periodTo(), row.createdAt(), content));
+            return true;
+        }
+        @Override void deleteFindingAdvice(long id, java.util.Collection<String> findingIds) {}
         @Override Map<String, ReportAdvice> findingAdvice(long id) { adviceReads++; return Map.of(); }
         @Override void saveFindingAdvice(long id, String findingId, ReportAdvice advice, long userId) { adviceWrites++; }
         @Override void audit(long id, long userId, String eventType) { audits++; }

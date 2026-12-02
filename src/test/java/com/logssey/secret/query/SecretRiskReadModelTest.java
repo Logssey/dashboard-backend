@@ -51,6 +51,23 @@ class SecretRiskReadModelTest {
                 .containsEntry("severity", "HIGH").containsEntry("heldOccurrenceCount", 1L)
                 .containsEntry("unassessedOccurrenceCount", 0L);
     }
+    @Test void aGradeIsProvisionalOnlyWhenEveryLocationAtThatGradeIsProvisional() {
+        assertThat(SecretRiskReadModel.summarize(List.of(1L,2L),Map.of(1L,provisional("HIGH"),2L,risk("ASSESSED","MEDIUM",false)),false))
+                .containsEntry("severity","HIGH").containsEntry("provisional",true);
+        assertThat(SecretRiskReadModel.summarize(List.of(1L,2L),Map.of(1L,provisional("HIGH"),2L,risk("ASSESSED","HIGH",false)),false))
+                .containsEntry("severity","HIGH").containsEntry("provisional",false);
+        // 더 높은 확정 등급이 있으면 낮은 잠정 등급은 묶음의 등급에 영향을 주지 않는다
+        assertThat(SecretRiskReadModel.summarize(List.of(1L,2L),Map.of(1L,provisional("MEDIUM"),2L,risk("ASSESSED","HIGH",false)),false))
+                .containsEntry("severity","HIGH").containsEntry("provisional",false);
+        assertThat(SecretRiskReadModel.summarize(List.of(1L),Map.of(1L,risk("UNASSESSED",null,false)),false))
+                .containsEntry("provisional",false);
+    }
+    private static Map<String,Object> provisional(String grade) {
+        var value=new LinkedHashMap<String,Object>(risk("ASSESSED",grade,false));
+        var effective=new LinkedHashMap<String,Object>();effective.put("severity",grade);effective.put("held",false);effective.put("provisional",true);
+        value.put("effectiveAssessment",effective);
+        return value;
+    }
     private static Map<String,Object> risk(String status,String grade,boolean held) {
         var automatic=new LinkedHashMap<String,Object>();automatic.put("assessmentStatus",status);
         automatic.put("severity","ASSESSED".equals(status)?grade:null);

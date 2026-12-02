@@ -35,7 +35,10 @@ class SecretReportChapterProviderTest {
         int productionReads;
         String productionEnvironment;
         FakeOverview() { super(null, null, null, null, null); }
+        Result outside;
+        int outsideReads;
         @Override public Result read(String login, String environment) { reads++; return result; }
+        @Override public Result readOutsideProduction(String login, String environment) { outsideReads++; return outside; }
         @Override public Result readProduction(String login, String environment) {
             productionReads++;
             productionEnvironment = environment;
@@ -139,5 +142,56 @@ class SecretReportChapterProviderTest {
         var empty = provider.chapter(from, to, "admin");
         assertThat(empty.findings()).isEmpty();
         assertThat(empty.note()).startsWith("0건이어도");
+    }
+
+    private SecretOverviewProjection.Case graded(long id, String origin, String severity, boolean provisional) {
+        return new SecretOverviewProjection.Case(id, origin, PRIVATE, PRIVATE, PRIVATE, "OPEN", severity, "ASSESSED",
+                PRIVATE, OBSERVED, provisional);
+    }
+
+    @Test void 잠정_등급은_항목과_머리글에_잠정으로_표시한다() {
+        overview.result = new SecretOverviewProjection.Result("AVAILABLE", false,
+                List.of(graded(1, "PRODUCTION", "HIGH", true), item(2, "OPEN", "MEDIUM", "ASSESSED")), OBSERVED);
+        var chapter = provider.chapter(from, to, "admin");
+        assertThat(chapter.headline()).isEqualTo("운영 기준 조치 검토 2건 (잠정 1건) · 미평가 0건");
+        assertThat(chapter.severityCounts()).containsEntry("HIGH", 1L).containsEntry("MEDIUM", 1L);
+        assertThat(chapter.findings()).extracting(f -> f.title())
+                .containsExactly("시크릿 노출 의심 항목 1 (잠정)", "시크릿 노출 의심 항목 2");
+        assertThat(chapter.findings().getFirst().evidence()).contains("잠정");
+        assertThat(chapter.criteria()).anyMatch(s -> s.startsWith("(잠정)은"));
+    }
+
+    @Test void 운영_외_출처의_등급은_건수에_넣지_않고_신호로_따로_보여_준다() {
+        overview.result = new SecretOverviewProjection.Result("AVAILABLE", false, List.of(), OBSERVED);
+        overview.outside = new SecretOverviewProjection.Result("AVAILABLE", false,
+                List.of(graded(11, "UNCLASSIFIED", "HIGH", true), graded(12, "UNCLASSIFIED", "HIGH", true),
+                        graded(13, "TEST", "MEDIUM", false), item(14, "OPEN", null, "UNASSESSED")), OBSERVED);
+        var chapter = provider.chapter(from, to, "admin");
+
+        assertThat(chapter.findings()).isEmpty();
+        assertThat(chapter.severityCounts()).containsEntry("HIGH", 0L).containsEntry("MEDIUM", 0L);
+        assertThat(chapter.signals()).singleElement().satisfies(s -> {
+            assertThat(s.label()).isEqualTo("운영 외 출처의 위험도 판정");
+            assertThat(s.found()).isTrue();
+            assertThat(s.count()).isEqualTo(3);
+            assertThat(s.origins()).isEqualTo("테스트 1 · 미분류 2");
+            assertThat(s.meaning()).startsWith("High 2건(잠정 2) · Medium 1건.");
+        });
+        assertThat(chapter.verdict().level()).isEqualTo("WARNING");
+        assertThat(chapter.verdict().title()).contains("3건");
+        assertThat(chapter.toString()).doesNotContain(PRIVATE);
+        // 운영 기준 건수는 계속 운영 출처 조회로만 센다
+        assertThat(overview.reads).isZero();
+        assertThat(overview.productionReads).isEqualTo(1);
+        assertThat(overview.outsideReads).isEqualTo(1);
+    }
+
+    @Test void 운영_외_출처를_조회하지_못하면_신호를_0건으로_쓰지_않는다() {
+        overview.result = new SecretOverviewProjection.Result("AVAILABLE", false, List.of(), OBSERVED);
+        overview.outside = new SecretOverviewProjection.Result("AVAILABLE", true, List.of(), OBSERVED);
+        assertThat(provider.chapter(from, to, "admin").signals()).isEmpty();
+        overview.outside = new SecretOverviewProjection.Result("AVAILABLE", false, List.of(), OBSERVED);
+        assertThat(provider.chapter(from, to, "admin").signals()).singleElement()
+                .satisfies(s -> assertThat(s.found()).isFalse());
     }
 }

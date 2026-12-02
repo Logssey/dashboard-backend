@@ -32,6 +32,8 @@ public class ReportService {
     static final ZoneId KST = ZoneId.of("Asia/Seoul");
     static final int MAX_PERIOD_DAYS = 366;
     static final int LIST_LIMIT = 50;
+    /** 열 때마다 최신 값으로 다시 계산하는 파트. 나머지 파트는 만든 시각의 스냅샷을 그대로 보여 준다 */
+    static final java.util.Set<ReportPart> LIVE_PARTS = java.util.EnumSet.of(ReportPart.SECRET);
 
     private static final Logger log = LoggerFactory.getLogger(ReportService.class);
 
@@ -154,8 +156,42 @@ public class ReportService {
         var admin = requireAdmin(loginId);
         var row = repository.find(reportId).orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND));
         requireSecretAccessIfNeeded(row.part(), loginId);
+        var refreshed = refresh(row, loginId);
         repository.audit(reportId, admin.userId(), "VIEWED");
-        return new ReportDtos.Detail(reportId, row.content(), repository.findingAdvice(reportId));
+        return new ReportDtos.Detail(reportId, refreshed == null ? row.content() : refreshed, repository.findingAdvice(reportId),
+                refreshed != null);
+    }
+
+    /**
+     * 같은 보고 기간으로 장을 다시 받아 숫자·신호를 새로 계산하고 저장된 본문을 바꾼다 (인쇄·PDF 가 마지막으로 본 내용과 같도록).
+     * AI 전체 추천은 다시 부르지 않고 처음 만든 것을 그대로 둔다. 내용이 바뀐 항목의 AI 대응 방법은 지운다.
+     * 다시 계산할 수 없으면(검사 근거 부족 등) null 을 돌려주고 저장된 스냅샷을 그대로 보여 준다.
+     */
+    private ReportContent refresh(ReportRepository.Row row, String loginId) {
+        var old = row.content();
+        var provider = providers.get(row.part());
+        if (!LIVE_PARTS.contains(row.part()) || provider == null || !old.overview().connected()) return null;
+        OffsetDateTime now = OffsetDateTime.now(KST).truncatedTo(ChronoUnit.SECONDS);
+        ReportChapter chapter;
+        try {
+            chapter = provider.chapter(row.periodFrom().atStartOfDay(KST).toOffsetDateTime(),
+                    row.periodTo().plusDays(1).atStartOfDay(KST).toOffsetDateTime(), loginId);
+        } catch (RuntimeException e) {
+            log.warn("report refresh failed, showing stored snapshot: reportId={} part={}", row.reportId(), row.part(), e);
+            return null;
+        }
+        var fresh = ReportComposer.compose(old.name(), old.periodFrom(), old.periodTo(), now, old.createdBy(), chapter,
+                old.remediation().advice(), true);
+        var previous = new java.util.HashMap<String, ReportFinding>();
+        old.vulnerabilities().findings().forEach(f -> previous.put(f.id(), f));
+        fresh.vulnerabilities().findings().forEach(f -> { if (f.equals(previous.get(f.id()))) previous.remove(f.id()); });
+        transaction.executeWithoutResult(status -> {
+            // 다시 계산하는 동안 권한이 철회됐거나 리포트가 지워졌을 수 있다.
+            requireSecretAccessIfNeeded(row.part(), loginId);
+            if (!repository.updateContent(row.reportId(), fresh)) throw new ApiException(ErrorCode.NOT_FOUND);
+            repository.deleteFindingAdvice(row.reportId(), previous.keySet());
+        });
+        return fresh;
     }
 
     /**

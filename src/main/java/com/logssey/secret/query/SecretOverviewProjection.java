@@ -13,8 +13,13 @@ import org.springframework.transaction.annotation.Transactional;
 /** Read-time composition only: Secret records never become detection_events. */
 @Service
 public class SecretOverviewProjection {
+  /** provisional: 등급을 정한 위치가 모두 근거가 빈 칸을 위험한 쪽으로 가정한 잠정 등급이다 */
   public record Case(long id, String caseOrigin, String maskedLabel, String issuer, String environment, String stage,
-      String severity, String assessmentStatus, String ownerTeam, Instant openedAt) {
+      String severity, String assessmentStatus, String ownerTeam, Instant openedAt, boolean provisional) {
+    public Case(long id, String caseOrigin, String maskedLabel, String issuer, String environment, String stage,
+        String severity, String assessmentStatus, String ownerTeam, Instant openedAt) {
+      this(id, caseOrigin, maskedLabel, issuer, environment, stage, severity, assessmentStatus, ownerTeam, openedAt, false);
+    }
     public boolean needsAction() { return Set.of("OPEN", "IN_PROGRESS", "REVALIDATION_PENDING").contains(stage); }
   }
   public record Result(String status, boolean restrictedCoverage, List<Case> cases, Instant lastObservedAt) {
@@ -46,6 +51,17 @@ public class SecretOverviewProjection {
     return read(login, environment, "PRODUCTION");
   }
 
+  /**
+   * Test and unclassified sources only. Reports show them apart from the operational counts,
+   * so a grade on a non-production key is visible without being counted as operational evidence.
+   */
+  @Transactional(readOnly=true)
+  public Result readOutsideProduction(String login, String environment) {
+    var all=read(login, environment, "ALL");
+    return new Result(all.status(), all.restrictedCoverage(),
+        all.cases().stream().filter(c -> !"PRODUCTION".equals(c.caseOrigin())).toList(), all.lastObservedAt());
+  }
+
   private Result read(String login, String environment, String origin) {
     var actor=access.requirePrincipal(login);
     boolean restricted=!access.hasGlobalRole(actor,SecretRole.SECURITY);
@@ -73,7 +89,7 @@ public class SecretOverviewProjection {
       Instant openedAt=opened instanceof java.time.OffsetDateTime value?value.toInstant():((java.sql.Timestamp)opened).toInstant();
       cases.add(new Case(id,(String)detail.get("caseOrigin"),(String)detail.get("maskedLabel"),(String)detail.get("issuer"),environmentLabel,
           stage,(String)evaluation.get("severity"),(String)evaluation.get("assessmentStatus"),
-          (String)detail.get("assigneeTeam"),openedAt));
+          (String)detail.get("assigneeTeam"),openedAt,Boolean.TRUE.equals(evaluation.get("provisional"))));
     }
     Instant last=selected.stream().map(SecretLocationRepository.Row::lastSeenAt).filter(Objects::nonNull)
         .map(java.time.OffsetDateTime::toInstant).max(Comparator.naturalOrder()).orElse(null);

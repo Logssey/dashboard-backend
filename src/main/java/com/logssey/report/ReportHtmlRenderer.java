@@ -61,11 +61,13 @@ public final class ReportHtmlRenderer {
                 .append("</p></div><dl class=\"cover-meta\">")
                 .append(meta("파트", c.part().label()))
                 .append(meta("보고 기간", c.periodFrom() + " ~ " + c.periodTo()))
-                .append(meta("생성 시각", time(c.createdAt())))
+                .append(meta(ReportService.LIVE_PARTS.contains(c.part()) ? "계산 시각" : "생성 시각", time(c.createdAt())))
                 .append(meta("생성자", c.createdBy()))
                 .append(meta("데이터 기준 시각", time(o.dataAsOf()) + (o.stale() && o.dataAsOf() != null ? " (24시간 넘게 갱신 안 됨)" : "")))
                 .append(meta("리포트 ID", id))
-                .append("</dl><p class=\"classification\">INTERNAL · 스냅샷 · 공유 전에 포함된 정보를 확인하세요</p></section>");
+                .append("</dl><p class=\"classification\">INTERNAL · ")
+                .append(ReportService.LIVE_PARTS.contains(c.part()) ? "마지막으로 연 시각의 값" : "스냅샷")
+                .append(" · 공유 전에 포함된 정보를 확인하세요</p></section>");
     }
 
     private static void vulnerabilities(StringBuilder html, ReportContent c, Map<String, ReportAdvice> findingAdvice) {
@@ -315,7 +317,9 @@ public final class ReportHtmlRenderer {
         html.append("</ul>");
         if (o.note() != null) html.append("<p class=\"limit-note\">").append(h(o.note())).append("</p>");
         html.append("<div class=\"limitations\"><h3>읽을 때 유의사항</h3><ol>")
-                .append("<li>이 리포트는 생성 시각의 스냅샷입니다. 이후 조치는 대시보드에서 확인하세요.</li>")
+                .append(ReportService.LIVE_PARTS.contains(c.part())
+                        ? "<li>이 리포트는 열 때마다 최신 값으로 다시 계산하며, 인쇄본은 마지막으로 연 시각(계산 시각)의 값입니다. AI 추천은 처음 만든 시각 기준입니다.</li>"
+                        : "<li>이 리포트는 생성 시각의 스냅샷입니다. 이후 조치는 대시보드에서 확인하세요.</li>")
                 .append("<li>미평가는 위험이 낮다는 뜻이 아니라, 근거가 모자라 등급을 정하지 못했다는 뜻입니다.</li>")
                 .append("<li>위험도는 위험의 크기이고, 막을지(차단·경고)는 대응 칸에 따로 적었습니다.</li>")
                 .append("<li>AI 추천은 리포트에 실린 값만 보고 만든 참고안입니다.</li>")

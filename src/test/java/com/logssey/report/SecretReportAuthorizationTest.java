@@ -82,6 +82,8 @@ class SecretReportAuthorizationTest {
         when(repository.latest(50, true)).thenReturn(List.of(row(SECRET_ID, ReportPart.SECRET), row(IAC_ID, ReportPart.IAC)));
         when(repository.findingAdvice(anyLong())).thenReturn(Map.of());
         when(repository.insert(any(), eq(1L))).thenReturn(SECRET_ID);
+        // 시크릿 리포트는 열 때 다시 계산해 저장한다
+        when(repository.updateContent(anyLong(), any())).thenReturn(true);
         when(repository.softDelete(anyLong(), eq(1L))).thenReturn(true);
         when(advisor.advise(any(), isNull())).thenReturn(ReportAdvice.notGenerated(ReportAdvice.DISABLED, "TEST", null, null));
         service = new ReportService(repository, List.of(provider(ReportPart.SECRET), provider(ReportPart.IAC)),

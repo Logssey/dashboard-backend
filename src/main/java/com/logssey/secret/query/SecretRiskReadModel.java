@@ -14,6 +14,8 @@ final class SecretRiskReadModel {
     static Map<String,Object> summarize(Collection<Long> occurrenceIds,
             Map<Long,Map<String,Object>> risks, boolean outsideAssessment) {
         String highest = null;
+        // 가장 높은 등급을 준 위치가 모두 잠정(severity-v3 PROVISIONAL_SEVERITY)일 때만 이 묶음의 등급도 잠정이다.
+        boolean highestConfirmed = false;
         long unassessed = 0, held = 0;
         boolean applicable = false;
         for (Long id : occurrenceIds.stream().distinct().toList()) {
@@ -35,7 +37,13 @@ final class SecretRiskReadModel {
             if (grade == null) grade = text(risk.get("effectiveSeverity"));
             if (grade != null && GRADES.contains(grade)) {
                 applicable = true;
-                if (highest == null || GRADES.indexOf(grade) > GRADES.indexOf(highest)) highest = grade;
+                boolean confirmed = !Boolean.TRUE.equals(effective.get("provisional"));
+                if (highest == null || GRADES.indexOf(grade) > GRADES.indexOf(highest)) {
+                    highest = grade;
+                    highestConfirmed = confirmed;
+                } else if (grade.equals(highest)) {
+                    highestConfirmed |= confirmed;
+                }
             }
             if (Boolean.TRUE.equals(effective.get("held"))) held++;
         }
@@ -44,6 +52,7 @@ final class SecretRiskReadModel {
         result.put("assessmentStatus", status);
         result.put("severity", highest != null ? highest : "UNASSESSED".equals(status) ? "UNASSESSED" : null);
         result.put("effectiveSeverity", highest);
+        result.put("provisional", highest != null && !highestConfirmed);
         result.put("unassessedOccurrenceCount", unassessed);
         result.put("heldOccurrenceCount", held);
         return result;
