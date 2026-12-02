@@ -29,6 +29,26 @@ public final class SecretSeverityEngine {
       List<String> reasons,
       Map<String, String> inputs) {}
 
+  /** 근거가 비어 있는 채로 매긴 등급. 비어 있는 칸은 같은 결과의 *_UNKNOWN 이유로 남는다. */
+  public static final String PROVISIONAL = "PROVISIONAL_SEVERITY";
+
+  /**
+   * 등급은 나왔지만 보관 판정·접근 범위·권한·키 확인 중 하나라도 모르는 상태면 잠정이다.
+   * 악용이 확인된 건은 이미 가장 높은 등급이라 잠정으로 보지 않는다.
+   */
+  static boolean provisional(String status, Map<String, String> input) {
+    return "ASSESSED".equals(status)
+        && !"CONFIRMED".equals(input.get("abuse"))
+        && ("UNKNOWN".equals(input.get("exposure"))
+            || "UNKNOWN".equals(input.get("exposureRange"))
+            || "UNKNOWN".equals(input.get("impact"))
+            || "CANDIDATE".equals(input.get("credential")));
+  }
+
+  public static boolean provisional(Result result) {
+    return result.reasons().contains(PROVISIONAL);
+  }
+
   public Result evaluate(Map<String, String> raw, List<Rule> rules) {
     if (!raw.keySet().equals(AXES.keySet())) throw new IllegalArgumentException("INVALID_AXES");
     raw.forEach(
@@ -56,7 +76,9 @@ public final class SecretSeverityEngine {
           rule.conditions().entrySet().stream()
               .allMatch(e -> matches(input.get(e.getKey()), cast(e.getValue())));
       if (!match) continue;
-      if ("R99".equals(rule.id())) {
+      boolean provisional = provisional(rule.status(), input);
+      if (provisional) reasons.add(PROVISIONAL);
+      if ("R99".equals(rule.id()) || provisional) {
         if (input.get("exposure").equals("UNKNOWN")) reasons.add("EXPOSURE_UNKNOWN");
         if (input.get("exposureRange").equals("UNKNOWN")) reasons.add("EXPOSURE_RANGE_UNKNOWN");
         if (input.get("credential").equals("CANDIDATE")) reasons.add("CREDENTIAL_UNCONFIRMED");
