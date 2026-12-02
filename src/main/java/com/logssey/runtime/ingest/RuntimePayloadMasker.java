@@ -29,6 +29,22 @@ public class RuntimePayloadMasker {
         return new MaskedPayload(copy, List.copyOf(maskedFields));
     }
 
+    /** Masks a normalized text field before it leaves the runtime evidence boundary. */
+    public String maskText(String source) {
+        if (source == null) {
+            return null;
+        }
+        String masked = KEY_VALUE_SECRET.matcher(source).replaceAll("$1=" + REDACTED);
+        return BEARER.matcher(masked).replaceAll("Bearer " + REDACTED);
+    }
+
+    public List<String> maskTexts(List<String> source) {
+        if (source == null) {
+            return List.of();
+        }
+        return source.stream().map(this::maskText).toList();
+    }
+
     private JsonNode maskNode(JsonNode node, String path, List<String> maskedFields) {
         if (node.isObject()) {
             ObjectNode object = (ObjectNode) node;

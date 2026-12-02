@@ -12,12 +12,12 @@ import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient;
  * 운영 대시보드 API가 자기 역할 세션으로 Secrets Manager 의 Claude 키를 읽는다.
  * 시크릿 파트의 키 읽기(feat/secret 의 ClaudeApiKeySource)와 같은 비밀·설정·동작이다. 그쪽이 develop 에 들어오면 하나로 합친다.
  */
-final class ReportClaudeKeySource {
+public final class ReportClaudeKeySource {
 
     private ReportClaudeKeySource() {
     }
 
-    static String read(String secretId, String region, String mode, String profile, String file) {
+    public static String read(String secretId, String region, String mode, String profile, String file) {
         if (secretId == null || !secretId.matches("[A-Za-z0-9/_+=.@:-]{1,512}")
                 || region == null || !region.matches("[a-z]{2}(?:-[a-z]+)+-[0-9]+")) {
             throw unavailable();
