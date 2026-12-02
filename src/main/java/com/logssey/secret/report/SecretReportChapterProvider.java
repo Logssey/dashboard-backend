@@ -68,19 +68,17 @@ public class SecretReportChapterProvider implements ReportChapterProvider {
         Map<String, Long> counts = new LinkedHashMap<>();
         List.of("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNASSESSED").forEach(s -> counts.put(s, 0L));
         List<ReportFinding> findings = new ArrayList<>();
-        long inPeriod = 0, provisional = 0;
+        long inPeriod = 0;
         for (var item : open) {
             String severity = "ASSESSED".equals(item.assessmentStatus()) && item.severity() != null && SEVERITIES.contains(item.severity())
                     ? item.severity() : "UNASSESSED";
             counts.merge(severity, 1L, Long::sum);
             if (item.openedAt() != null && !item.openedAt().isBefore(from.toInstant()) && item.openedAt().isBefore(to.toInstant())) inPeriod++;
             int index = findings.size() + 1;
-            boolean tentative = !"UNASSESSED".equals(severity) && item.provisional();
-            if (tentative) provisional++;
-            findings.add(new ReportFinding("SECRET-F" + index, "시크릿 노출 의심 항목 " + index + (tentative ? " (잠정)" : ""), severity,
+            // 잠정 등급도 리포트에는 등급만 싣는다 (잠정 여부는 표시하지 않는다)
+            findings.add(new ReportFinding("SECRET-F" + index, "시크릿 노출 의심 항목 " + index, severity,
                     "조치 검토 필요", null, null,
                     "UNASSESSED".equals(severity) ? "시크릿 케이스가 확인됐으나 위험도는 미평가입니다."
-                            : tentative ? "확인된 근거만으로 매긴 잠정 위험도입니다. 확인하지 못한 칸은 위험한 쪽으로 가정했고, 근거를 보완하면 다시 평가해 확정합니다."
                             : "시크릿 케이스의 현재 위험도 판정 결과입니다.",
                     null, null, false, null, ACTION, "/secrets"));
         }
@@ -88,8 +86,7 @@ public class SecretReportChapterProvider implements ReportChapterProvider {
         // 건수는 운영 출처만 세지만, 위험 신호는 모든 출처에서 본다. 0건이 안전으로 읽히지 않게 요약에 함께 쓴다.
         var risk = signals == null ? SecretReportSignals.Signals.NONE : signals.read(actor, loginId, OffsetDateTime.now(ZoneOffset.UTC));
         // 결론(verdict)이 신호를 한 문장으로 말하므로 머리글은 운영 기준 건수만 짧게 둔다.
-        String headline = "운영 기준 조치 검토 " + findings.size() + "건" + (provisional > 0 ? " (잠정 " + provisional + "건)" : "")
-                + " · 미평가 " + unassessed + "건";
+        String headline = "운영 기준 조치 검토 " + findings.size() + "건 · 미평가 " + unassessed + "건";
         // 운영 외 출처의 등급은 운영 기준 건수에 넣지 않고 위험 신호 한 줄로 따로 보여 준다.
         List<ReportChapter.Signal> items = new ArrayList<>(risk.items());
         var outside = outsideProduction(loginId);
@@ -117,7 +114,6 @@ public class SecretReportChapterProvider implements ReportChapterProvider {
                         "위험 신호는 운영·테스트·미분류 모든 출처에서 보며, 출처별 수를 함께 적습니다. 키 목록 정보(메타데이터)와 해결된 위치는 노출 신호에서 뺍니다.",
                         "먼저 볼 키의 이름은 순번·발급처·출처로만 표시하며 실제 키 이름이나 위치는 싣지 않습니다.",
                         "먼저 할 일은 운영 케이스 조치와 위험 신호에서 나온 조치를 급한 순으로 함께 보여 줍니다.",
-                        "(잠정)은 확인하지 못한 근거를 위험한 쪽으로 가정해 매긴 등급입니다. 근거를 보완하면 다시 평가해 확정합니다.",
                         "테스트·미분류 출처 케이스의 위험도는 운영 기준 건수에 넣지 않고 위험 신호에 따로 적습니다."),
                 // 0건 안내는 실제로 조치 대상이 없을 때만 보여 준다. 결론이 이미 검사 신뢰도를 말하면 반복하지 않는다.
                 null, null, findings.isEmpty() && !risk.coverageProblem()
@@ -144,8 +140,7 @@ public class SecretReportChapterProvider implements ReportChapterProvider {
         for (String grade : GRADE_ORDER) {
             var same = graded.stream().filter(c -> grade.equals(c.severity())).toList();
             if (same.isEmpty()) continue;
-            long tentative = same.stream().filter(SecretOverviewProjection.Case::provisional).count();
-            grades.add(GRADE_LABEL.get(grade) + " " + same.size() + "건" + (tentative > 0 ? "(잠정 " + tentative + ")" : ""));
+            grades.add(GRADE_LABEL.get(grade) + " " + same.size() + "건");
         }
         List<String> origins = new ArrayList<>();
         for (String origin : List.of("TEST", "UNCLASSIFIED")) {

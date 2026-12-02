@@ -182,14 +182,16 @@ class SecretOverviewProjectionIntegrationTest {
 
     var chapter=new SecretReportChapterProvider(new SecretAccessService(jdbc),projection)
         .chapter(OffsetDateTime.now().minusDays(1),OffsetDateTime.now().plusDays(1),"security");
-    assertThat(chapter.headline()).isEqualTo("운영 기준 조치 검토 1건 (잠정 1건) · 미평가 0건");
+    assertThat(chapter.headline()).isEqualTo("운영 기준 조치 검토 1건 · 미평가 0건");
     assertThat(chapter.severityCounts()).containsEntry("HIGH",1L);
-    assertThat(chapter.findings()).singleElement().satisfies(f -> assertThat(f.title()).endsWith("(잠정)"));
+    assertThat(chapter.findings()).singleElement().satisfies(f -> assertThat(f.severity()).isEqualTo("HIGH"));
     var outside=chapter.signals().stream().filter(x -> x.label().equals("운영 외 출처의 위험도 판정")).findFirst().orElseThrow();
     assertThat(outside.found()).isTrue();
     assertThat(outside.count()).isEqualTo(2);
     assertThat(outside.origins()).isEqualTo("테스트 1 · 미분류 1");
-    assertThat(outside.meaning()).startsWith("High 2건(잠정 2).");
+    assertThat(outside.meaning()).startsWith("High 2건.");
+    // 잠정 등급도 리포트에는 잠정 표시 없이 싣는다
+    assertThat(chapter.toString()).doesNotContain("잠정");
     assertThat(chapter.toString()).doesNotContain("private-path");
   }
   @Test void testOnlyObservationCannotGenerateAProductionReport() {

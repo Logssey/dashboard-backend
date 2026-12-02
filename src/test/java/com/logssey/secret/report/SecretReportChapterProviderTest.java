@@ -149,16 +149,15 @@ class SecretReportChapterProviderTest {
                 PRIVATE, OBSERVED, provisional);
     }
 
-    @Test void 잠정_등급은_항목과_머리글에_잠정으로_표시한다() {
+    @Test void 잠정_등급도_리포트에는_잠정_표시_없이_등급만_싣는다() {
         overview.result = new SecretOverviewProjection.Result("AVAILABLE", false,
                 List.of(graded(1, "PRODUCTION", "HIGH", true), item(2, "OPEN", "MEDIUM", "ASSESSED")), OBSERVED);
         var chapter = provider.chapter(from, to, "admin");
-        assertThat(chapter.headline()).isEqualTo("운영 기준 조치 검토 2건 (잠정 1건) · 미평가 0건");
+        assertThat(chapter.headline()).isEqualTo("운영 기준 조치 검토 2건 · 미평가 0건");
         assertThat(chapter.severityCounts()).containsEntry("HIGH", 1L).containsEntry("MEDIUM", 1L);
         assertThat(chapter.findings()).extracting(f -> f.title())
-                .containsExactly("시크릿 노출 의심 항목 1 (잠정)", "시크릿 노출 의심 항목 2");
-        assertThat(chapter.findings().getFirst().evidence()).contains("잠정");
-        assertThat(chapter.criteria()).anyMatch(s -> s.startsWith("(잠정)은"));
+                .containsExactly("시크릿 노출 의심 항목 1", "시크릿 노출 의심 항목 2");
+        assertThat(chapter.toString()).doesNotContain("잠정");
     }
 
     @Test void 운영_외_출처의_등급은_건수에_넣지_않고_신호로_따로_보여_준다() {
@@ -175,7 +174,7 @@ class SecretReportChapterProviderTest {
             assertThat(s.found()).isTrue();
             assertThat(s.count()).isEqualTo(3);
             assertThat(s.origins()).isEqualTo("테스트 1 · 미분류 2");
-            assertThat(s.meaning()).startsWith("High 2건(잠정 2) · Medium 1건.");
+            assertThat(s.meaning()).startsWith("High 2건 · Medium 1건.").doesNotContain("잠정");
         });
         assertThat(chapter.verdict().level()).isEqualTo("WARNING");
         assertThat(chapter.verdict().title()).contains("3건");
