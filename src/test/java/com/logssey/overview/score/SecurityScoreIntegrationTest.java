@@ -86,10 +86,12 @@ class SecurityScoreIntegrationTest {
         var r = service.score("admin");
 
         assertThat(asset(r, "rds").deduction()).isEqualTo(99);
+        assertThat(asset(r, "rds").worst().link()).isEqualTo("/iac/paths/1");
         assertThat(asset(r, "deploy-path").deduction()).isEqualTo(73);
         assertThat(asset(r, "node-role").status()).isEqualTo("EVALUATED");
         assertThat(asset(r, "node-role").deduction()).isEqualTo(73);
         assertThat(asset(r, "unclassified-compliance").deduction()).isEqualTo(47);
+        assertThat(asset(r, "unclassified-compliance").worst().link()).isEqualTo("/configuration");
         assertThat(asset(r, "web").status()).isEqualTo("NOT_EVALUATED");   // service-frontend 검사가 없다
 
         // 평가 범위 23 ÷ 24, 점수 100 − (3×99 + 3×73 + 3×73 + 3×47) ÷ 26
