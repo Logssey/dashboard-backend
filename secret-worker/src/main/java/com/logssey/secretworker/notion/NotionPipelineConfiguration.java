@@ -41,18 +41,20 @@ class NotionPipelineConfiguration {
       AwsValidationService aws,
       GitHubPatValidator github,
       NotionTokenValidator notion,
-      SecretJobProperties jobs) {
+      SecretJobProperties jobs,
+      com.logssey.secretworker.access.AnonymousAccessProbe accessProbe) {
     return new NotionSecretJobProcessor(
-        jdbc,
-        collector,
-        credentials,
-        detector,
-        findings,
-        normalizer,
-        attempts,
-        aws,
-        github,
-        notion,
-        jobs);
+            jdbc,
+            collector,
+            credentials,
+            detector,
+            findings,
+            normalizer,
+            attempts,
+            aws,
+            github,
+            notion,
+            jobs)
+        .withAccessProbe(accessProbe);
   }
 }

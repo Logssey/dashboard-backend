@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
+import com.logssey.secretworker.access.AnonymousAccessProbe;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Executes the common queue against explicitly approved current-page text scopes. */
@@ -35,6 +36,13 @@ public final class NotionSecretJobProcessor implements SecretJobProcessor {
   private final GitHubPatValidator github;
   private final NotionTokenValidator notion;
   private final SecretJobProperties jobs;
+  private AnonymousAccessProbe accessProbe = AnonymousAccessProbe.disabled();
+
+  /** Opens each scanned page from outside before recording its exposure range. */
+  NotionSecretJobProcessor withAccessProbe(AnonymousAccessProbe probe) {
+    this.accessProbe = java.util.Objects.requireNonNull(probe);
+    return this;
+  }
 
   public NotionSecretJobProcessor(
       JdbcTemplate jdbc,
@@ -293,9 +301,13 @@ public final class NotionSecretJobProcessor implements SecretJobProcessor {
       if (failure == null && unattributed.get()) failure = "DETECTOR_NORMALIZATION_INCOMPLETE";
       excluded = result.excludedBlockCount();
       if ("SUCCEEDED".equals(collection) && objects.get() > 0) {
-        // Notion only reports whether the page is published to the web. Record that as the
-        // location's exposure range; it is not severity evidence and adds no ACCESS_SCOPE row.
-        String range = result.publishedToWeb() ? "BROAD" : "BOUNDED";
+        // Open the page from outside without any session. A page that anonymous visitors can read
+        // (published itself or through a published parent) is BROAD even when the API metadata
+        // does not say so. If the probe cannot decide, keep the API's published flag. Changing
+        // exposure_range queues a new severity assessment, so the result is recorded there.
+        // It is not severity evidence by itself and adds no ACCESS_SCOPE row.
+        var probe = accessProbe.notionPage(approved.pageId());
+        String range = AnonymousAccessProbe.range(probe, result.publishedToWeb(), "BOUNDED");
         persist(job, execution, () -> recordExposureRange(tool, range));
       }
     } catch (SecretJobFailure error) {

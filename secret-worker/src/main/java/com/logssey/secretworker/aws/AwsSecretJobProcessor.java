@@ -336,6 +336,18 @@ public final class AwsSecretJobProcessor implements SecretJobProcessor {
         if (success) progress.scanned(); else progress.failed();
         finishScope(job, execution, scope.runScopeId(), result.status().name(),
                 result.objectCount(), result.gapCode(), null);
+        if ("AWS_S3_OBJECT_CONTENT".equals(scope.contentType()) && result.objectCount() > 0
+                && (success || result.status() == AwsContentCollector.Status.PARTIAL)) {
+            // Team decision: S3 locations are treated as private (BOUNDED). They are not opened
+            // from outside. Changing exposure_range queues a new severity assessment.
+            withLease(job, execution, () -> jdbc.update("""
+                    UPDATE secret_occurrences o SET exposure_range = 'BOUNDED'
+                    WHERE o.occurrence_id IN (SELECT f.occurrence_id FROM secret_findings f
+                        JOIN secret_tool_runs t USING (tool_run_id)
+                        WHERE t.run_scope_id = ? AND f.occurrence_id IS NOT NULL)
+                      AND o.exposure_range IS DISTINCT FROM 'BOUNDED'
+                    """, scope.runScopeId()));
+        }
         return new ScopeResult(success || result.status() == AwsContentCollector.Status.PARTIAL,
                 success, result.gapCode());
     }
