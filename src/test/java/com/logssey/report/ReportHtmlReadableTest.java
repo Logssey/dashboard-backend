@@ -55,6 +55,16 @@ class ReportHtmlReadableTest {
     }
 
     @Test
+    void 모바일_화면에서는_A4_고정폭을_해제하고_인쇄_규칙은_유지한다() {
+        String html = html(content(ReportPart.IAC, true, Map.of(), List.of(), List.of()));
+        assertThat(html)
+                .contains("@media screen and (max-width:820px){.report{width:100%")
+                .contains("table{display:block;max-width:100%;overflow-x:auto}")
+                .contains("@media print{html,body{background:white}")
+                .contains("@page{size:A4;margin:0}");
+    }
+
+    @Test
     void 위험_조건은_파트에_맞춰_설명하고_동적_문구는_이스케이프한다() {
         String iac = html(content(ReportPart.IAC, true, Map.of(), List.of(), List.of()));
         String vuln = html(content(ReportPart.VULNERABILITY, true, Map.of(), List.of(), List.of()));
