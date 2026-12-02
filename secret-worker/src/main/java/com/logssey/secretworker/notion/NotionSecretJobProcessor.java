@@ -555,8 +555,8 @@ public final class NotionSecretJobProcessor implements SecretJobProcessor {
     void record(SecretFindingNormalizer.Credential credential, long runScopeId, CredentialValidationResult result) {
       seen.add(key(credential, runScopeId));
       if (Set.of("VALID", "INVALID").contains(result.result())) checked++;
-      else if (!Set.of("DISABLED", "SYNTHETIC_FIXTURE", "SOURCE_GUARD_BLOCKED", "VALIDATOR_NOT_ALLOWED")
-          .contains(result.reasonCode())) inconclusive++;
+      else if (!com.logssey.secretworker.validation.ValidationSkipReasons.notValidatable(result.reasonCode()))
+        inconclusive++;
     }
 
     String status() {

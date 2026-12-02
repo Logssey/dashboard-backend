@@ -450,6 +450,43 @@ class GitHubSecretJobProcessorTest {
                 .isEqualTo("PENDING");
     }
 
+    @Test
+    void halfKeyThatCanNeverBeValidatedDoesNotLeaveTheWholeRunPartial() {
+        // 키 ID만 있는 반쪽 키: 다시 검사해도 제공자에게 물어볼 수 없으므로 실행 전체를 PARTIAL로 두지 않는다.
+        repository = "candidate-app";
+        byte[] idOnly = ("AWS_ACCESS_KEY_ID=AKIA" + "Q".repeat(16) + "\n").getBytes(StandardCharsets.UTF_8);
+        content = idOnly;
+        detector = new SecretContentDetector() {
+            @Override public String engineVersion() { return "8.30.1"; }
+            @Override public String configHash() { return CONFIG_HASH; }
+            @Override public GitleaksScanResult scan(byte[] value) {
+                assertThat(value).containsExactly(idOnly);
+                return new GitleaksScanResult(engineVersion(), configHash(),
+                        List.of(new GitleaksFinding("aws-access-token", 1, 1, 19, 38)));
+            }
+        };
+        AtomicInteger calls = new AtomicInteger();
+        processor = processorWith(key -> {
+            calls.incrementAndGet();
+            throw new AssertionError("Half key reached provider");
+        });
+        insertRun();
+
+        var job = execution.claimNextJob("GITHUB").orElseThrow();
+        processor.process(job, execution);
+        assertThat(execution.complete(job.jobId(), job.leaseToken())).isTrue();
+
+        assertThat(calls).hasValue(0);
+        assertThat(jdbc.queryForList("SELECT reason_code FROM secret_validation_attempts", String.class))
+                .containsExactly("INCOMPLETE_PAIR");
+        assertThat(jdbc.queryForMap("SELECT validation_status,result_status,failure_code FROM secret_scan_runs"))
+                .containsEntry("validation_status", "SKIPPED")
+                .containsEntry("result_status", "SUCCEEDED")
+                .containsEntry("failure_code", null);
+        assertThat(jdbc.queryForObject("SELECT scope_outcome FROM secret_scope_outcomes", String.class))
+                .isEqualTo("SUCCEEDED");
+    }
+
     private GitHubSecretJobProcessor processorWith(AwsValidationService validator) {
         return new GitHubSecretJobProcessor(jdbc, collector, detector, findings,
                 normalizer, validator, attempts, jobs);
