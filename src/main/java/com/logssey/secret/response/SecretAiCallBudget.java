@@ -15,18 +15,18 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** A committed dispatch charge survives HTTP failure, process restart and caller rollback. */
 @Component
-class SecretAiCallBudget {
+public class SecretAiCallBudget {
     private static final long LOCK_KEY = 72526046L;
     private static final int CALLS_PER_MINUTE = 6;
     private static final int CALLS_PER_DAY = 100;
     private static final Map<String, Set<String>> MODELS = Map.of(
             "CLAUDE", Set.of("claude-sonnet-5-5"),
             "GROQ", Set.of("openai/gpt-oss-20b"));
-    private static final Set<String> PURPOSES = Set.of("GUIDE", "BRIEFING");
+    private static final Set<String> PURPOSES = Set.of("GUIDE", "BRIEFING", "RUNTIME_REPORT");
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
 
-    SecretAiCallBudget(JdbcTemplate jdbc, PlatformTransactionManager manager) {
+    public SecretAiCallBudget(JdbcTemplate jdbc, PlatformTransactionManager manager) {
         this.jdbc = Objects.requireNonNull(jdbc);
         transaction = new TransactionTemplate(Objects.requireNonNull(manager));
         transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -34,7 +34,7 @@ class SecretAiCallBudget {
         transaction.setTimeout(3);
     }
 
-    Permit acquire(String provider, String model, String purpose, Duration timeout) {
+    public Permit acquire(String provider, String model, String purpose, Duration timeout) {
         if (model == null || !MODELS.getOrDefault(provider == null ? "" : provider, Set.of()).contains(model)
                 || !PURPOSES.contains(purpose == null ? "" : purpose)
                 || timeout == null || timeout.isZero() || timeout.isNegative()
@@ -86,7 +86,7 @@ class SecretAiCallBudget {
 
     private record Usage(boolean active, long minuteCalls, long dayCalls) {}
 
-    static final class Permit implements AutoCloseable {
+    public static final class Permit implements AutoCloseable {
         private final boolean allowed;
         private final String reasonCode;
         private final Runnable completion;
@@ -107,8 +107,8 @@ class SecretAiCallBudget {
             return new Permit(true, "READY", () -> {});
         }
 
-        boolean allowed() { return allowed; }
-        String reasonCode() { return reasonCode; }
+        public boolean allowed() { return allowed; }
+        public String reasonCode() { return reasonCode; }
 
         @Override
         public void close() {

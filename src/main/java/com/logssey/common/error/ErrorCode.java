@@ -15,6 +15,7 @@ public enum ErrorCode {
     EVIDENCE_REQUIRED(HttpStatus.UNPROCESSABLE_CONTENT, "판단에 필요한 근거가 부족합니다."),
     RISK_ACCEPTANCE_DISABLED(HttpStatus.UNPROCESSABLE_CONTENT, "위험 수용은 현재 비활성화되어 있습니다. 기존 승인 기록 조회와 취소는 가능합니다."),
     RUNTIME_FINDING_NOT_FOUND(HttpStatus.NOT_FOUND, "런타임 Finding을 찾을 수 없습니다."),
+    AI_PROVIDER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI 보고서 생성 서비스를 사용할 수 없습니다."),
     FINDING_VERSION_CONFLICT(HttpStatus.CONFLICT, "다른 사용자가 먼저 변경했습니다. 최신 내용을 다시 확인해 주세요."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 내부 오류가 발생했습니다.");
 

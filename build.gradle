@@ -25,6 +25,7 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+	implementation 'com.anthropic:anthropic-java:3.13.0'
 	implementation('software.amazon.awssdk:sts:2.55.12') {
 		exclude group: 'software.amazon.awssdk', module: 'apache-client'
 		exclude group: 'software.amazon.awssdk', module: 'apache5-client'

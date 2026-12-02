@@ -67,6 +67,16 @@ class SecretAiCallBudgetTest {
     }
 
     @Test
+    void runtimeReportsUseTheSamePersistedBudget() {
+        try (var runtime = first.acquire(
+                "CLAUDE", "claude-sonnet-5-5", "RUNTIME_REPORT", Duration.ofSeconds(60))) {
+            assertThat(runtime.allowed()).isTrue();
+            assertThat(jdbc.queryForObject(
+                    "SELECT purpose FROM secret_ai_call_ledger", String.class)).isEqualTo("RUNTIME_REPORT");
+        }
+    }
+
+    @Test
     void completingRequestsKeepsEveryChargeInTheSharedMinuteBudget() {
         for (int call = 0; call < 6; call++) {
             var budget = call % 2 == 0 ? first : second;
