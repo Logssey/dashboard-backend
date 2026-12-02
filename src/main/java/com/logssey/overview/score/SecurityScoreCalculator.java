@@ -178,7 +178,7 @@ public final class SecurityScoreCalculator {
                     var worst = s.placed.stream().filter(p -> p.deduction() != null)
                             .max(Comparator.comparingInt(Placed::deduction))
                             .map(p -> new SecurityScoreResponse.Worst(p.part().name(), p.finding().title(), p.finding().grade(),
-                                    p.deduction()))
+                                    p.deduction(), link(p.part(), p.finding().key())))
                             .orElse(null);
                     boolean evaluated = !"NOT_EVALUATED".equals(s.status);
                     return new SecurityScoreResponse.AssetScore(s.id(), s.name(), s.tier(), s.weight(), s.area(), s.status,
@@ -188,6 +188,31 @@ public final class SecurityScoreCalculator {
 
         return new SecurityScoreResponse(score, SCORE_RULE, config.version(), format(now), coverage, indicators, areas,
                 assets, parts);
+    }
+
+    /**
+     * 위험을 볼 화면 주소. 키는 각 ScoreSource가 정한다(이미지 "finding:<id>", 시크릿 "case:<id>",
+     * IaC "path:<id>"·"drift:<id>"). 특정 항목을 주소로 여는 화면이 없는 기능(컴플라이언스·코드)은 기능 화면이다
+     */
+    static String link(OverviewPart part, String key) {
+        if (key != null) {
+            int colon = key.indexOf(':');
+            String kind = colon < 0 ? "" : key.substring(0, colon);
+            String id = key.substring(colon + 1);
+            if (part == OverviewPart.VULNERABILITY && kind.equals("finding")) {
+                return "/vulnerabilities/findings/" + id;
+            }
+            if (part == OverviewPart.SECRET && kind.equals("case")) {
+                return "/secrets/cases/" + id;
+            }
+            if (part == OverviewPart.IAC && kind.equals("path")) {
+                return "/iac/paths/" + id;
+            }
+            if (part == OverviewPart.IAC && kind.equals("drift")) {
+                return "/iac/findings/" + id;
+            }
+        }
+        return part.link();
     }
 
     /** 100 − Σ(가중치 × 감점) ÷ Σ가중치를 정수로. 넣을 자산이 없으면 null("—") */

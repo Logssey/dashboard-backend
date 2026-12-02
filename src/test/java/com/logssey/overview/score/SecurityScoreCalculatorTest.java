@@ -117,6 +117,7 @@ class SecurityScoreCalculatorTest {
         assertThat(asset(r, "unclassified-secret").weight()).isEqualTo(3);
         assertThat(r.indicators().unclassified()).isEqualTo(1);
         assertThat(r.indicators().riskAccepted()).isEqualTo(2L);
+        assertThat(asset(r, "unclassified-secret").worst().link()).isEqualTo("/secrets/cases/1");
     }
 
     @Test
@@ -127,13 +128,23 @@ class SecurityScoreCalculatorTest {
     }
 
     @Test
+    void worstLinkOpensTheItemWhereAScreenCanAndThePartScreenOtherwise() {
+        assertThat(SecurityScoreCalculator.link(OverviewPart.IAC, "path:7")).isEqualTo("/iac/paths/7");
+        assertThat(SecurityScoreCalculator.link(OverviewPart.IAC, "drift:3")).isEqualTo("/iac/findings/3");
+        assertThat(SecurityScoreCalculator.link(OverviewPart.COMPLIANCE, "result:9")).isEqualTo("/configuration");
+        assertThat(SecurityScoreCalculator.link(OverviewPart.CODE, "Logssey/service-backend|semgrep|1")).isEqualTo("/code");
+        assertThat(SecurityScoreCalculator.link(OverviewPart.IAC, "p1")).isEqualTo("/iac");
+    }
+
+    @Test
     void reachDeductionInsideTheBandIsUsed() {
         var results = new ArrayList<>(base(List.of(), List.of()));
         results.add(new Result(OverviewPart.VULNERABILITY, "CONNECTED",
-                List.of(new Finding("f1", "CVE-2026-1 · lib", "CRITICAL", 97, Hint.app("API"), FRESH)),
+                List.of(new Finding("finding:1", "CVE-2026-1 · lib", "CRITICAL", 97, Hint.app("API"), FRESH)),
                 List.of(new Coverage(Hint.app("API"), FRESH)), null));
         var r = calc(results);
         assertThat(asset(r, "api").deduction()).isEqualTo(97);
+        assertThat(asset(r, "api").worst().link()).isEqualTo("/vulnerabilities/findings/1");
         assertThat(r.score()).isEqualTo(86);   // 100 − 3×97 ÷ 21 = 86.1
     }
 

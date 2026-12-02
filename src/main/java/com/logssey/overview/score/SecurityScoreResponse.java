@@ -36,7 +36,11 @@ public record SecurityScoreResponse(
     public record AssetScore(String id, String name, int tier, int weight, String area, String status, Integer score,
                              int deduction, String lastEvaluatedAt, Worst worst, int openCount) {}
 
-    public record Worst(String part, String title, String grade, int deduction) {}
+    /**
+     * link는 그 위험을 볼 대시보드 화면 주소. 이미지(취약점 관리)는 Finding 상세, 시크릿은 대응 건 상세,
+     * IaC는 공격 경로 상세·설정 변경 조치 화면, 그 밖은 기능 화면이다(그 화면이 특정 항목을 주소로 열지 못해서)
+     */
+    public record Worst(String part, String title, String grade, int deduction, String link) {}
 
     /**
      * 기능별 반영 현황. penalty는 그 기능의 열린 위험만으로 같은 식을 계산한 감점이다(평가 끊김 바닥값 제외).
