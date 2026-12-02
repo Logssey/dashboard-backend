@@ -47,6 +47,14 @@ public final class GitHubSecretJobProcessor implements SecretJobProcessor {
     private final GitHubPatValidator githubValidator;
     private final com.logssey.secretworker.validation.NotionTokenValidator notionValidator;
     private final List<GitHubRepositoryAccessSink> accessSinks;
+    private com.logssey.secretworker.access.AnonymousAccessProbe accessProbe =
+            com.logssey.secretworker.access.AnonymousAccessProbe.disabled();
+
+    /** Opens each scanned repository from outside before recording its exposure range. */
+    GitHubSecretJobProcessor withAccessProbe(com.logssey.secretworker.access.AnonymousAccessProbe probe) {
+        this.accessProbe = java.util.Objects.requireNonNull(probe);
+        return this;
+    }
 
     GitHubSecretJobProcessor(JdbcTemplate jdbc, GitHubCollector collector,
                              SecretContentDetector detector, SecretFindingRepository findings,
@@ -435,6 +443,22 @@ WHERE run_scope_id = ?
                 !accessSinks.isEmpty()
                         ? collectorFor(job).observed(execution.observer(job, scope.id())).repositoryAccess(approved)
                         : null;
+        // Open the repository from outside without any token. Public wins over every other
+        // signal; a 404 to an anonymous caller means the repository is not open to the internet.
+        // Changing exposure_range queues a new severity assessment, so the result is recorded.
+        var probe =
+                result.objectCount() > 0
+                                && (result.status() == GitHubCollector.Status.SUCCEEDED
+                                        || result.status() == GitHubCollector.Status.PARTIAL)
+                        ? accessProbe.githubRepository(approved.owner(), approved.repository())
+                        : com.logssey.secretworker.access.AnonymousAccessProbe.Result.DISABLED;
+        String exposureRange =
+                probe == com.logssey.secretworker.access.AnonymousAccessProbe.Result.DISABLED
+                        ? null
+                        : com.logssey.secretworker.access.AnonymousAccessProbe.range(
+                                probe,
+                                access != null && access.publicRepository() && access.metadataComplete(),
+                                null);
         var exclusionCounts = new java.util.TreeMap<String, Long>();
         for (var gap : result.gaps()) {
             exclusionCounts.merge("GITHUB_" + gap.code().name(), 1L, Long::sum);
@@ -473,6 +497,16 @@ WHERE run_scope_id = ?
                                         access.observedAt(),
                                         access.reasonCode());
                         for (var sink : accessSinks) sink.observe(observation);
+                    }
+                    if (exposureRange != null) {
+                        jdbc.update(
+                                "UPDATE secret_occurrences o SET exposure_range=? WHERE o.occurrence_id IN"
+                                    + " (SELECT f.occurrence_id FROM secret_findings f JOIN secret_tool_runs t"
+                                    + " USING(tool_run_id) WHERE t.run_scope_id=? AND f.occurrence_id IS NOT NULL)"
+                                    + " AND o.exposure_range IS DISTINCT FROM ?",
+                                exposureRange,
+                                scope.id(),
+                                exposureRange);
                     }
                 });
         return new ScopeResult(result.status() == GitHubCollector.Status.SUCCEEDED
