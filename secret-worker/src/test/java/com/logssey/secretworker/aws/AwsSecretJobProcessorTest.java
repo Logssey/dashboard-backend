@@ -716,6 +716,9 @@ class AwsSecretJobProcessorTest {
         assertThat(jdbc.queryForList("SELECT source_object_ref FROM secret_occurrences",String.class))
                 .containsExactlyInAnyOrder("aws-content-scope:"+scopeId+":demo%2Fa.env","aws-content-scope:"+scopeId+":demo%2Fsub%2Fnew.env");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM secret_credential_sets",Integer.class)).isEqualTo(1);
+        // S3 locations are treated as private by team decision; they are never opened from outside.
+        assertThat(jdbc.queryForList("SELECT DISTINCT exposure_range FROM secret_occurrences",String.class))
+                .containsExactly("BOUNDED");
     }
 
     private static final class FakeContentReader implements AwsContentReader {
