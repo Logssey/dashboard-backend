@@ -347,7 +347,7 @@ SELECT max(provider_checked_at) FROM secret_validation_attempts WHERE result = '
         assertThat(jdbc.queryForObject("SELECT count(*) FROM secret_run_execution_events WHERE run_id=? AND operation_code='CREDENTIAL_RESULT_REUSED' AND outcome='COMPLETED' AND http_status IS NULL", Long.class, claim.runId()))
                 .isEqualTo(7);
         assertThat(jdbc.queryForMap("SELECT validation_stage_status,validation_reason_code FROM secret_run_scopes WHERE run_scope_id=?", runScopeId))
-                .containsEntry("validation_stage_status", "PARTIAL").containsEntry("validation_reason_code", "VALIDATION_INCONCLUSIVE");
+                .containsEntry("validation_stage_status", "SUCCEEDED").containsEntry("validation_reason_code", null);
         assertThat(jdbc.queryForObject("SELECT started_at IS NOT NULL FROM secret_run_execution_stage_facts WHERE run_id=? AND attempt_no=? AND stage='VALIDATION'", Boolean.class, claim.runId(), claim.attemptNo())).isTrue();
     }
 

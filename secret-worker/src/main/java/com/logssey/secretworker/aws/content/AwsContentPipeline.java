@@ -145,10 +145,7 @@ public final class AwsContentPipeline {
 
         void record(AwsValidationResult result) {
             if (result.status() == AwsValidationResult.Status.UNCHECKED) {
-                if (result.reason() != AwsValidationResult.Reason.DISABLED
-                        && result.reason() != AwsValidationResult.Reason.SYNTHETIC_FIXTURE
-                        && result.reason() != AwsValidationResult.Reason.SOURCE_GUARD_BLOCKED
-                        && result.reason() != AwsValidationResult.Reason.VALIDATOR_NOT_ALLOWED)
+                if (!com.logssey.secretworker.validation.ValidationSkipReasons.notValidatable(result.reason()))
                     inconclusive++;
             } else if (result.status() == AwsValidationResult.Status.UNKNOWN) {
                 inconclusive++;
@@ -160,8 +157,8 @@ public final class AwsContentPipeline {
         void record(com.logssey.secretworker.validation.CredentialValidationResult result) {
             if (Set.of("VALID", "INVALID").contains(result.result())) checked++;
             else if (!("UNCHECKED".equals(result.result())
-                    && Set.of("DISABLED", "SYNTHETIC_FIXTURE", "SOURCE_GUARD_BLOCKED", "VALIDATOR_NOT_ALLOWED")
-                            .contains(result.reasonCode()))) inconclusive++;
+                    && com.logssey.secretworker.validation.ValidationSkipReasons.notValidatable(result.reasonCode())))
+                inconclusive++;
         }
 
         void failed() { failed++; }

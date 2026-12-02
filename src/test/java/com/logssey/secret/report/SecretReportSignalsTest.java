@@ -122,6 +122,35 @@ class SecretReportSignalsTest {
         assertThat(result.coverageProblem()).isFalse();
     }
 
+    @Test void 발급처가_사용_불가로_확인한_테스트_키는_급한_위험에서_빼고_뒤로_미룬다() {
+        // 같은 키의 위치 하나는 발급처 확인 결과 INVALID, 다른 위치는 확인 전
+        var rows = List.of(
+                row(4, 14, 15, "TEST", "PRESENT", "NORMAL", "INVALID", "CONFIRMED", null),
+                row(4, 15, 15, "TEST", "UNKNOWN", "NORMAL", "UNCHECKED", "CONFIRMED", null),
+                row(7, 16, 15, "TEST", "PRESENT", "NORMAL", "UNCHECKED", "CONFIRMED", null));
+        var result = SecretReportSignals.compute(rows, Map.of(4L, "POSSIBLE_REAL"), Set.of(),
+                List.of(new SecretReportSignals.ConnectionScan("GITHUB", NOW.minusHours(3))), NOW);
+        assertThat(signal(result, "진짜일 수 있는 테스트 키")).satisfies(s -> {
+            assertThat(s.found()).isFalse();
+            assertThat(s.meaning()).contains("사용할 수 없는 키 1개는 급하지 않아 따로 셌습니다");
+        });
+        assertThat(result.verdict().level()).isNotEqualTo("WARNING");
+        assertThat(result.actions()).extracting(ReportChapter.Remediation::title)
+                .containsExactly("전체 검사가 끝까지 성공하도록 정리", "사용할 수 없는 테스트 키 기록 정리 (급하지 않음)");
+        assertThat(result.actions().getLast().impact()).isEqualTo("키 1개 (테스트 1)");
+        assertThat(result.attention()).singleElement().satisfies(a -> assertThat(a.reasons())
+                .containsExactly("진짜일 수 있지만 발급처 확인 결과 사용 불가", "있는지 모름 1곳"));
+    }
+
+    @Test void 쓸_수_있다는_결과가_하나라도_있으면_사용_불가로_보지_않는다() {
+        var rows = List.of(
+                row(4, 14, 15, "TEST", "PRESENT", "NORMAL", "INVALID", "CONFIRMED", null),
+                row(4, 15, 15, "TEST", "PRESENT", "NORMAL", "VALID", "CONFIRMED", null));
+        var result = SecretReportSignals.compute(rows, Map.of(4L, "POSSIBLE_REAL"), Set.of(), List.of(), NOW);
+        assertThat(signal(result, "진짜일 수 있는 테스트 키").found()).isTrue();
+        assertThat(result.verdict().level()).isEqualTo("DANGER");
+    }
+
     @Test void 이름이나_위치를_싣지_않고_정해진_발급처_코드만_쓴다() {
         var odd = new SecretLocationRepository.Row(1, "acme-prod-key", "X", "CONFIRMED", PRIVATE, 1, 2, 6, "GITHUB",
                 "TEST", "UNKNOWN", "NORMAL", "PRESENT", NOW, NOW, null, 1, 1, null, null, null, null, "VALID",

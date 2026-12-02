@@ -98,6 +98,13 @@ public class SecretReportSignals {
         fixture.forEach((id, status) -> {
             if (secretOrigins.containsKey(id) && Set.of("POSSIBLE_REAL", "CONFIRMED_REAL").contains(status)) possibleReal.add(id);
         });
+        // 발급처에 물어봐 '사용할 수 없는 키'로 확인됐고 쓸 수 있다는 결과가 하나도 없으면 급한 위험에서 뺀다
+        Set<Long> unusable = new LinkedHashSet<>();
+        possibleReal.forEach(id -> {
+            var validity = allRows.stream().filter(r -> r.secretId() == id).map(SecretLocationRepository.Row::validity).toList();
+            if (validity.contains("INVALID") && !validity.contains("VALID")) unusable.add(id);
+        });
+        possibleReal.removeAll(unusable);
         var validPresent = rows.stream().filter(r -> "VALID".equals(r.validity()) && "PRESENT".equals(r.presence())).toList();
         var abnormalPresent = rows.stream().filter(r -> "ABNORMAL".equals(r.exposure()) && "PRESENT".equals(r.presence())).toList();
         var stopped = rows.stream().filter(r -> notScannedScopes.contains(r.scopeId()) && !"MISSING".equals(r.presence())).toList();
@@ -114,7 +121,8 @@ public class SecretReportSignals {
         items.add(signal(KEY, "유효한 키가 지금도 있음", validKeys, "개 키", originsOfSecrets(validPresent),
                 "실제로 쓸 수 있는 키가 아직 남아 있습니다. 가장 먼저 교체·폐기하세요."));
         items.add(signal(KEY, "진짜일 수 있는 테스트 키", possibleReal.size(), "개 키", originsOf(possibleReal, secretOrigins),
-                "테스트용으로 표시됐지만 진짜 키일 수 있습니다."));
+                "테스트용으로 표시됐지만 진짜 키일 수 있습니다."
+                        + (unusable.isEmpty() ? "" : " 발급처 확인 결과 사용할 수 없는 키 " + unusable.size() + "개는 급하지 않아 따로 셌습니다.")));
         items.add(signal(KEY, "있으면 안 되는 곳의 키", abnormalPresent.size(), "곳", originsOfRows(abnormalPresent),
                 "허용되지 않은 위치에 키가 지금도 남아 있습니다."));
         items.add(signal(COVERAGE, "검사가 멈춘 위치", stopped.size(), "곳", originsOfRows(stopped),
@@ -143,9 +151,12 @@ public class SecretReportSignals {
                 (staleProviders == null ? "" : staleProviders + " 연결에 ")
                         + "최근 " + FULL_SCAN_STALE_AFTER.toDays() + "일 안에 끝까지 성공한 검사가 없습니다. 검사 기록에서 부분 성공·실패 이유를 확인하세요.",
                 unknown.isEmpty() ? null : "있는지 없는지 모르는 위치 " + unknown.size() + "곳", "/secrets/history"));
+        if (!unusable.isEmpty()) actions.add(new ReportChapter.Remediation("사용할 수 없는 테스트 키 기록 정리 (급하지 않음)",
+                "진짜일 수 있다고 표시됐지만 발급처에 확인한 결과 지금은 사용할 수 없는 키입니다. 테스트용 가짜 키로 등록하거나 파일에서 지워 기록을 정리하세요.",
+                "키 " + unusable.size() + "개 (" + originsOf(unusable, secretOrigins) + ")", "/secrets"));
 
         var verdict = verdict(validKeys, possibleReal.size(), abnormalPresent.size(), stoppedScopes, staleProviders, unknown.size());
-        return new Signals(List.copyOf(items), attention(rows, possibleReal, notScannedScopes, secretOrigins), verdict,
+        return new Signals(List.copyOf(items), attention(rows, possibleReal, unusable, notScannedScopes, secretOrigins), verdict,
                 List.copyOf(actions));
     }
 
@@ -178,12 +189,13 @@ public class SecretReportSignals {
 
     /** 키 자체에 위험 신호가 있는 키만 올린다. 검사 신뢰도 문제는 '먼저 할 일'에서 한 번에 다룬다 */
     private static List<ReportChapter.Attention> attention(List<SecretLocationRepository.Row> rows, Set<Long> possibleReal,
-                                                           Set<Long> notScannedScopes, Map<Long, Set<String>> secretOrigins) {
+                                                           Set<Long> unusable, Set<Long> notScannedScopes, Map<Long, Set<String>> secretOrigins) {
         record Score(long secretId, String issuer, int score, List<String> reasons) {
         }
         Map<Long, List<SecretLocationRepository.Row>> bySecret = new LinkedHashMap<>();
         rows.forEach(r -> bySecret.computeIfAbsent(r.secretId(), k -> new ArrayList<>()).add(r));
         possibleReal.forEach(id -> bySecret.computeIfAbsent(id, k -> new ArrayList<>()));
+        unusable.forEach(id -> bySecret.computeIfAbsent(id, k -> new ArrayList<>()));
         List<Score> scored = new ArrayList<>();
         for (var entry : bySecret.entrySet()) {
             var list = entry.getValue();
@@ -193,6 +205,7 @@ public class SecretReportSignals {
                 score += 100; reasons.add("지금 쓸 수 있는 키");
             }
             if (possibleReal.contains(entry.getKey())) { score += 80; reasons.add("진짜일 수 있는 테스트 키"); }
+            if (unusable.contains(entry.getKey())) { score += 10; reasons.add("진짜일 수 있지만 발급처 확인 결과 사용 불가"); }
             long abnormal = list.stream().filter(r -> "ABNORMAL".equals(r.exposure()) && "PRESENT".equals(r.presence())).count();
             if (abnormal > 0) { score += 50; reasons.add("있으면 안 되는 곳 " + abnormal + "곳"); }
             if (score == 0) continue;
