@@ -389,6 +389,9 @@ class GitHubSecretJobProcessorTest {
         var job = execution.claimNextJob("GITHUB").orElseThrow();
         processor.process(job, execution);
         assertThat(execution.complete(job.jobId(), job.leaseToken())).isTrue();
+        // 승인 안 된 범위·가짜 키 범위에서 건너뛴 검증은 실행 전체를 PARTIAL로 만들지 않는다
+        assertThat(jdbc.queryForMap("SELECT validation_status,result_status FROM secret_scan_runs"))
+                .containsEntry("validation_status", "SUCCEEDED").containsEntry("result_status", "SUCCEEDED");
 
         assertThat(calls).hasValue(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM secret_occurrences", Long.class))

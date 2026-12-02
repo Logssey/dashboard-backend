@@ -11,7 +11,9 @@ public final class ValidationSkipReasons {
     private static final Set<String> NOT_VALIDATABLE = Set.of(
             "DISABLED", "SYNTHETIC_FIXTURE", "SOURCE_GUARD_BLOCKED", "VALIDATOR_NOT_ALLOWED",
             // 반쪽 키(비밀키·세션 토큰 없음)와 지원하지 않는 종류는 제공자에게 물어볼 수 없다.
-            "INCOMPLETE_PAIR", "MISSING_SESSION_TOKEN", "UNSUPPORTED_TYPE");
+            "INCOMPLETE_PAIR", "MISSING_SESSION_TOKEN", "UNSUPPORTED_TYPE",
+            // 범위의 검증 승인이 없으면 사람이 승인하기 전까지 물어보지 않는다 (DISABLED와 같은 설정 문제)
+            "NOT_APPROVED");
 
     private ValidationSkipReasons() { }
 
