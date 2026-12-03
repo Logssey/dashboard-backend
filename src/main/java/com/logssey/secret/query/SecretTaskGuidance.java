@@ -26,7 +26,15 @@ public final class SecretTaskGuidance {
   if("ABNORMAL".equals(item.get("exposure")))priority.add("CONFIRMED_EXPOSURE");
   if("UNKNOWN".equals(item.get("presence")))priority.add("COVERAGE_BLOCKED");
   if(Boolean.TRUE.equals(item.get("requiresReassessment")))priority.add("EVIDENCE_REQUIRED");
-  return build((String)item.get("whyHereCode"),next,facts("type","OCCURRENCE","id",item.get("occurrenceId"),"secretId",item.get("credentialSetId"),"caseId",item.get("caseId")),execute,
-    "ROLE_REQUIRED","SECURITY",item.get("lastSeenAt"),null,null,List.of(),List.copyOf(priority));
+  var guidance=new LinkedHashMap<String,Object>(build((String)item.get("whyHereCode"),next,facts("type","OCCURRENCE","id",item.get("occurrenceId"),"secretId",item.get("credentialSetId"),"caseId",item.get("caseId")),execute,
+    "ROLE_REQUIRED","SECURITY",item.get("lastSeenAt"),null,null,List.of(),List.copyOf(priority)));
+  guidance.putAll(workPriority(item));
+  return guidance;
+ }
+ /** Work priority of an open item from its current grade, the same table as the key detail. */
+ public static Map<String,Object> workPriority(Map<String,Object> item){
+  Object grade=item.get("effectiveSeverity")!=null?item.get("effectiveSeverity"):item.get("severity");
+  var level=com.logssey.secret.risk.SecretWorkPriority.openLevel(grade instanceof String s?s:null);
+  return facts("workPriorityLevel",level.get(0),"workPriorityReasonCode",level.get(1));
  }
 }

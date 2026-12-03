@@ -18,7 +18,8 @@ public final class SecretRiskAssessmentStore {
   static String impactEstimateReason(Object credentialType) {
     if (!(credentialType instanceof String type)) return null;
     return switch (type) {
-      case "AWS_ACCESS_KEY_PAIR", "AWS_TEMPORARY_CREDENTIALS", "AWS_ACCESS_KEY_ID" ->
+      case "AWS_ACCESS_KEY_PAIR", "AWS_TEMPORARY_CREDENTIALS", "AWS_ACCESS_KEY_ID",
+          "AWS_IAM_ACCESS_KEY" ->
           IMPACT_ESTIMATED_PREFIX + "AWS_KEY";
       case "GITHUB_CLASSIC_PAT", "GITHUB_FINE_GRAINED_PAT", "GITHUB_PAT" ->
           IMPACT_ESTIMATED_PREFIX + "GITHUB_PAT";
@@ -158,6 +159,7 @@ ORDER BY CASE e.kind WHEN 'ASSET_CLASSIFICATION' THEN 0 ELSE 1 END,e.evidence_id
     heads.put("credentialRevision", number(o, "credential_revision"));
     heads.put("policyBinding", Objects.toString(o.get("policy_assessed_binding_id"), ""));
     var ranges = new HashSet<String>();
+    var staleEvidence = new HashSet<Long>();
     var impacts = new HashSet<String>();
     var abuse = new HashSet<Boolean>();
     boolean classificationPresent = false;
@@ -175,6 +177,7 @@ ORDER BY CASE e.kind WHEN 'ASSET_CLASSIFICATION' THEN 0 ELSE 1 END,e.evidence_id
           || number(e, "scope_revision") != number(o, "scope_revision")) {
         reasons.add("STALE_EVIDENCE");
         excluded.add(excluded(e, "STALE_EVIDENCE"));
+        staleEvidence.add(number(e, "evidence_id"));
         continue;
       }
       if (!kind.equals("ABUSE_LINK")
@@ -183,6 +186,7 @@ ORDER BY CASE e.kind WHEN 'ASSET_CLASSIFICATION' THEN 0 ELSE 1 END,e.evidence_id
               || !asOf.isBefore(expiry))) {
         reasons.add("STALE_EVIDENCE");
         excluded.add(excluded(e, "STALE_EVIDENCE"));
+        staleEvidence.add(number(e, "evidence_id"));
         continue;
       }
       long max =
@@ -203,6 +207,7 @@ ORDER BY CASE e.kind WHEN 'ASSET_CLASSIFICATION' THEN 0 ELSE 1 END,e.evidence_id
       if (!kind.equals("ABUSE_LINK") && !asOf.isBefore(observed.plusSeconds(max))) {
         reasons.add("STALE_EVIDENCE");
         excluded.add(excluded(e, "STALE_EVIDENCE"));
+        staleEvidence.add(number(e, "evidence_id"));
         continue;
       }
       String applicabilityProblem = SecretRiskApplicability.rejection(e, o, asOf);
@@ -300,13 +305,17 @@ ORDER BY CASE e.kind WHEN 'ASSET_CLASSIFICATION' THEN 0 ELSE 1 END,e.evidence_id
         default -> {}
       }
     }
-    // Without any access evidence, use the range the collector recorded for this location:
-    // the anonymous outside probe for GitHub/Notion, and BOUNDED for S3 by team decision.
-    // Any access evidence (even one not accepted yet) keeps the evidence rules in charge.
-    if (ranges.isEmpty()
-        && evidence.stream().noneMatch(e -> "ACCESS_SCOPE".equals(e.get("kind")))
-        && Set.of("BROAD", "BOUNDED").contains(o.get("exposure_range")))
-      ranges.add((String) o.get("exposure_range"));
+    // The range the collector recorded for this location: the anonymous outside probe for
+    // GitHub/Notion, BOUNDED for S3 and IAM inventory by team decision. It applies when no
+    // current access evidence decided the range. Stale evidence does not block it, and a public
+    // result from the same scan that still finds the key also settles coexistence.
+    if (ranges.isEmpty() && Set.of("BROAD", "BOUNDED").contains(o.get("exposure_range"))) {
+      boolean currentAccessEvidence = evidence.stream().anyMatch(e ->
+          "ACCESS_SCOPE".equals(e.get("kind")) && !staleEvidence.contains(number(e, "evidence_id")));
+      boolean publicWithKey = "BROAD".equals(o.get("exposure_range"))
+          && "PRESENT".equals(o.get("presence_status"));
+      if (!currentAccessEvidence || publicWithKey) ranges.add((String) o.get("exposure_range"));
+    }
     if (ranges.size() == 1) input.put("exposureRange", ranges.iterator().next());
     else if (ranges.size() > 1) {
       reasons.add("CONFLICTING_EVIDENCE"); reasons.add("ACCESS_EVIDENCE_CONFLICT");

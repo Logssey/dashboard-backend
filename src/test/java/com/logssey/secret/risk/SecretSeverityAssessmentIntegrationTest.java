@@ -63,6 +63,17 @@ class SecretSeverityAssessmentIntegrationTest extends SecretRiskEvidenceIntegrat
     assertThat(criterion(query.risk("security", occurrence), "exposureRange")).containsEntry("value", "BROAD");
   }
 
+  @Test void outsidePublicResultFromTheScanThatFoundTheKeySettlesAnUndecidedRange() {
+    jdbc.update("UPDATE secret_occurrences SET exposure_range='BROAD', presence_status='MISSING' WHERE occurrence_id=?", occurrence);
+    submit("ACCESS_SCOPE", Map.of("audienceClass", "UNKNOWN", "coverageStatus", "PARTIAL",
+        "publicAccessConfirmed", false, "boundedPrincipalCount", 0));
+    evaluate();
+    assertThat(criterion(query.risk("security", occurrence), "exposureRange")).containsEntry("value", "UNKNOWN");
+    jdbc.update("UPDATE secret_occurrences SET presence_status='PRESENT' WHERE occurrence_id=?", occurrence);
+    evaluate();
+    assertThat(criterion(query.risk("security", occurrence), "exposureRange")).containsEntry("value", "BROAD");
+  }
+
   @SuppressWarnings("unchecked")
   private static Map<String, Object> criterion(Map<String, Object> risk, String axis) {
     var criteria = (List<?>) ((Map<?, ?>) risk.get("riskExperience")).get("criteria");

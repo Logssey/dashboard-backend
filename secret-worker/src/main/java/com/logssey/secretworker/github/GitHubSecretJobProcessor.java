@@ -500,11 +500,14 @@ WHERE run_scope_id = ?
                     }
                     if (exposureRange != null) {
                         jdbc.update(
-                                "UPDATE secret_occurrences o SET exposure_range=? WHERE o.occurrence_id IN"
-                                    + " (SELECT f.occurrence_id FROM secret_findings f JOIN secret_tool_runs t"
-                                    + " USING(tool_run_id) WHERE t.run_scope_id=? AND f.occurrence_id IS NOT NULL)"
+                                // Every location of this repository: a key removed from the
+                                // latest files still sits in the history of a public repository.
+                                "UPDATE secret_occurrences o SET exposure_range=? WHERE o.connection_id=?"
+                                    + " AND o.scope_id=(SELECT rs.scope_id FROM secret_run_scopes rs"
+                                    + " WHERE rs.run_scope_id=?)"
                                     + " AND o.exposure_range IS DISTINCT FROM ?",
                                 exposureRange,
+                                job.connectionId(),
                                 scope.id(),
                                 exposureRange);
                     }
