@@ -74,6 +74,9 @@ class SecretReportAuthorizationNoMockTest {
             return true;
         }
         @Override void deleteFindingAdvice(long id, java.util.Collection<String> findingIds) {}
+        @Override Long lockLatestLive(ReportPart part) { return null; }
+        @Override void overwrite(long id, ReportContent content, long userId) {}
+        @Override List<Long> retireOthers(ReportPart part, long keepId, long userId) { return List.of(); }
         @Override Map<String, ReportAdvice> findingAdvice(long id) { adviceReads++; return Map.of(); }
         @Override void saveFindingAdvice(long id, String findingId, ReportAdvice advice, long userId) { adviceWrites++; }
         @Override void audit(long id, long userId, String eventType) { audits++; }

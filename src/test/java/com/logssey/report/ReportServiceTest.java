@@ -336,6 +336,33 @@ class ReportServiceTest {
     }
 
     @Test
+    void 시크릿_리포트는_하나만_두고_새로_만들면_기존_리포트를_덮어쓴다() {
+        var service = service(liveSecret(new AtomicReference<>("HIGH"), new java.util.concurrent.atomic.AtomicInteger(),
+                new java.util.concurrent.atomic.AtomicBoolean()));
+        // 예전에 여러 개 만들어 둔 시크릿 리포트
+        long older = service.create(request("예전", List.of("SECRET"), null), "admin").reportIds().getFirst();
+        var repository = new ReportRepository(jdbc);
+        long first = repository.insert(repository.find(older).orElseThrow().content(), 1L);
+        jdbc.update("UPDATE report_snapshots SET created_at = created_at + interval '1 minute' WHERE report_id = ?", first);
+        service.adviseFinding(first, "SECRET-F1", "admin");
+        long iac = service.create(request(null, List.of("IAC"), null), "admin").reportIds().getFirst();
+
+        long again = service.create(new ReportDtos.CreateRequest("새 이름", TODAY.minusDays(7), TODAY, List.of("SECRET"), null), "admin")
+                .reportIds().getFirst();
+
+        assertThat(again).isEqualTo(first);
+        var detail = service.get(again, "admin");
+        assertThat(detail.content().name()).isEqualTo("새 이름");
+        assertThat(detail.content().periodFrom()).isEqualTo(TODAY.minusDays(7));
+        assertThat(detail.findingAdvice()).isEmpty();
+        assertThat(service.list("admin")).extracting(ReportDtos.ListItem::reportId).containsExactlyInAnyOrder(first, iac);
+        assertThat(jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM report_snapshots WHERE report_id = ?", Boolean.class, older)).isTrue();
+        // 시크릿이 아닌 파트는 만들 때마다 새로 쌓인다
+        long iac2 = service.create(request(null, List.of("IAC"), null), "admin").reportIds().getFirst();
+        assertThat(iac2).isNotEqualTo(iac);
+    }
+
+    @Test
     void 시크릿_리포트를_다시_계산할_수_없으면_저장된_스냅샷을_보여_준다() {
         var fail = new java.util.concurrent.atomic.AtomicBoolean();
         var service = service(liveSecret(new AtomicReference<>("HIGH"), new java.util.concurrent.atomic.AtomicInteger(), fail));

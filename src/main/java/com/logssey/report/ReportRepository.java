@@ -36,6 +36,33 @@ public class ReportRepository {
                 mapper.writeValueAsString(content), userId, content.createdAt());
     }
 
+    /** 이 파트의 가장 최근 리포트 ID (없으면 null). 동시에 두 번 만들어도 하나만 남도록 파트 단위로 잠근다 */
+    Long lockLatestLive(ReportPart part) {
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtext(?))::text", String.class, "report-live-" + part.name());
+        return jdbc.query("""
+                SELECT report_id FROM report_snapshots WHERE part = ? AND deleted_at IS NULL
+                ORDER BY created_at DESC, report_id DESC LIMIT 1
+                """, (rs, row) -> rs.getLong(1), part.name()).stream().findFirst().orElse(null);
+    }
+
+    /** 같은 ID 에 새 이름·기간·본문·만든 사람·시각을 덮어쓴다. 예전 건별 AI 대응 방법은 지운다 */
+    void overwrite(long reportId, ReportContent content, long userId) {
+        jdbc.update("""
+                UPDATE report_snapshots SET name = ?, period_from = ?, period_to = ?, content = ?::jsonb,
+                    created_by = ?, created_at = ? WHERE report_id = ? AND deleted_at IS NULL
+                """, content.name(), content.periodFrom(), content.periodTo(), mapper.writeValueAsString(content),
+                userId, content.createdAt(), reportId);
+        jdbc.update("DELETE FROM report_finding_advice WHERE report_id = ?", reportId);
+    }
+
+    /** 예전에 여러 개 만들어 둔 같은 파트 리포트를 지운다. 지운 ID 목록 */
+    List<Long> retireOthers(ReportPart part, long keepId, long userId) {
+        var ids = jdbc.queryForList("SELECT report_id FROM report_snapshots WHERE part = ? AND report_id <> ? AND deleted_at IS NULL",
+                Long.class, part.name(), keepId);
+        ids.forEach(id -> softDelete(id, userId));
+        return ids;
+    }
+
     record Row(long reportId, ReportPart part, String name, LocalDate periodFrom, LocalDate periodTo,
                OffsetDateTime createdAt, ReportContent content) {
     }

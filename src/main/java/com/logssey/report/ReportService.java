@@ -108,7 +108,14 @@ public class ReportService {
             // AI 호출 중 권한이 철회됐을 수 있으므로 저장 직전에 다시 확인한다.
             if (parts.contains(ReportPart.SECRET)) requireSecretAccess(loginId);
             return contents.stream().map(content -> {
-                long id = repository.insert(content, admin.userId());
+                // 열 때마다 다시 계산하는 파트(시크릿)는 내용이 늘 같으므로 하나만 둔다: 있으면 그 리포트를 덮어쓴다
+                Long existing = LIVE_PARTS.contains(content.part()) ? repository.lockLatestLive(content.part()) : null;
+                long id = existing == null ? repository.insert(content, admin.userId()) : existing;
+                if (existing != null) {
+                    repository.overwrite(id, content, admin.userId());
+                    repository.retireOthers(content.part(), id, admin.userId())
+                            .forEach(old -> repository.audit(old, admin.userId(), "DELETED"));
+                }
                 repository.audit(id, admin.userId(), "CREATED");
                 return id;
             }).toList();
