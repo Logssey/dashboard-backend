@@ -36,6 +36,25 @@ public final class SecretWorkPriority {
     return result;
   }
 
+  /**
+   * Level and reason for an open location or case from its grade alone, as {level, reasonCode}.
+   * Same table as {@link #describe} for unresolved work, so lists and the key detail agree.
+   */
+  public static List<String> openLevel(String severity) {
+    if ("CRITICAL".equals(severity)) return List.of("IMMEDIATE", "UNRESOLVED_CRITICAL");
+    if ("HIGH".equals(severity)) return List.of("PRIORITY", "UNRESOLVED_HIGH");
+    if ("MEDIUM".equals(severity)) return List.of("GENERAL", "MEDIUM_EXPOSURE");
+    if ("LOW".equals(severity)) return List.of("PLANNED", "LOW_EXPOSURE");
+    return List.of("GENERAL", "EVIDENCE_REQUIRES_REVIEW");
+  }
+
+  /** Lower is more urgent. */
+  public static int rank(Object level) {
+    return switch (String.valueOf(level)) {
+      case "IMMEDIATE" -> 0; case "PRIORITY" -> 1; case "GENERAL" -> 2; case "PLANNED" -> 3; default -> 4;
+    };
+  }
+
   public static OffsetDateTime plusBusinessHours(OffsetDateTime start, int hours) {
     if (hours < 0) throw new IllegalArgumentException("NEGATIVE_DURATION");
     ZonedDateTime current = nextOpening(start.atZoneSameInstant(ZONE));

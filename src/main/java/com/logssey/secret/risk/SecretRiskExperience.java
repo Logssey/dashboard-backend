@@ -17,6 +17,16 @@ final class SecretRiskExperience {
   private final SecretRiskAssessmentStore store;
   SecretRiskExperience(JdbcTemplate jdbc, SecretRiskAssessmentStore store) { this.jdbc = jdbc; this.store = store; }
 
+  /** Latest IAM key status for an IAM inventory key, or null when there is none. */
+  private String iamKeyStatus(Map<String, Object> o) {
+    if (!"AWS_IAM_ACCESS_KEY".equals(o.get("credential_type"))) return null;
+    var rows = jdbc.queryForList("SELECT key_status FROM secret_aws_access_key_observations"
+        + " WHERE credential_set_id=? ORDER BY observed_at DESC, run_id DESC LIMIT 1", o.get("credential_set_id"));
+    if (rows.isEmpty()) return null;
+    String status = Objects.toString(rows.getFirst().get("key_status"), "");
+    return Set.of("ACTIVE", "INACTIVE", "EXPIRED").contains(status) ? status : null;
+  }
+
   Map<String, Object> read(SecretPrincipal actor, Map<String, Object> o, Map<String, Object> risk,
       Map<String, Object> context, Map<String, Object> validation, OffsetDateTime now) {
     boolean metadata = "METADATA_ONLY".equals(o.get("component_state"));
@@ -73,6 +83,18 @@ final class SecretRiskExperience {
       if (axis.equals("validity")) {
         relevantReasons.clear(); relevantReasons.addAll(codes(authFreshness.get("reasonCodes")));
         if (Set.of("STALE", "POST_ACTION_REQUIRED").contains(Objects.toString(authFreshness.get("status"), ""))) status = "STALE";
+        String iam = iamKeyStatus(o);
+        var blocked = codes(object(validation.get("capabilities")).get("blockedReasonCodes"));
+        if (authLatest.isEmpty() && iam != null) {
+          // IAM inventory keys carry the provider's own key status; it is the current state.
+          value = "ACTIVE".equals(iam) ? "VALID" : "INVALID";
+          status = "CONFIRMED"; unknown = false;
+          relevantReasons.clear(); relevantReasons.add("IAM_KEY_STATUS_" + iam);
+        } else if (unknown && blocked.contains("INCOMPLETE_PAIR")) {
+          // Only part of the key was found, so no provider can authenticate it.
+          status = "UNVERIFIABLE";
+          relevantReasons.clear(); relevantReasons.add("INCOMPLETE_PAIR");
+        }
       }
       if (relevantReasons.stream().anyMatch(s -> s.contains("CONFLICT"))) status = "CONFLICT";
       else if (unknown && relevantReasons.contains("STALE_EVIDENCE")) status = "STALE";

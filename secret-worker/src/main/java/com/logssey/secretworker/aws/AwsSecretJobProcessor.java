@@ -342,11 +342,9 @@ public final class AwsSecretJobProcessor implements SecretJobProcessor {
             // from outside. Changing exposure_range queues a new severity assessment.
             withLease(job, execution, () -> jdbc.update("""
                     UPDATE secret_occurrences o SET exposure_range = 'BOUNDED'
-                    WHERE o.occurrence_id IN (SELECT f.occurrence_id FROM secret_findings f
-                        JOIN secret_tool_runs t USING (tool_run_id)
-                        WHERE t.run_scope_id = ? AND f.occurrence_id IS NOT NULL)
+                    WHERE o.connection_id = ? AND o.scope_id = ?
                       AND o.exposure_range IS DISTINCT FROM 'BOUNDED'
-                    """, scope.runScopeId()));
+                    """, job.connectionId(), scope.scopeId()));
         }
         return new ScopeResult(success || result.status() == AwsContentCollector.Status.PARTIAL,
                 success, result.gapCode());

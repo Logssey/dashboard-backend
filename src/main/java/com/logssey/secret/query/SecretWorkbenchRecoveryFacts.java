@@ -186,8 +186,12 @@ ORDER BY r.finished_at DESC NULLS LAST,r.run_id DESC LIMIT 1
         header.snapshotId());
   }
 
+  /** Most urgent work first (same levels as the key detail), then what this account can do. */
   private int executionPriority(Map<String,Object> item) {
-    return item.get("taskGuidance") instanceof Map<?,?> task && Boolean.TRUE.equals(task.get("canExecute"))?0:1;
+    Object level = item.get("taskGuidance") instanceof Map<?,?> task && task.get("workPriorityLevel") != null
+        ? task.get("workPriorityLevel") : SecretTaskGuidance.workPriority(item).get("workPriorityLevel");
+    boolean executable = item.get("taskGuidance") instanceof Map<?,?> task && Boolean.TRUE.equals(task.get("canExecute"));
+    return com.logssey.secret.risk.SecretWorkPriority.rank(level) * 2 + (executable ? 0 : 1);
   }
 
   Map<String, Object> setup(Header header, String origin, boolean allowed) {
